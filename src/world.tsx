@@ -17,8 +17,9 @@ import { Cylinder, Mesh3d, Torus } from 'raea/mesh';
 import { StandardMaterial } from 'raea/pbr';
 import { Quat, Transform } from 'raea/transform';
 import { Water } from './water';
+import { rigRotation } from './rowing';
 import { castLocation, clamp, evening, FPS, smooth, type State } from './game';
-import { bodyPoint, getCamera, getFishingKinematics, getUnifiedCharacterRig, quadBezier, type V } from './motion';
+import { bodyPoint, getCamera, getFishingKinematics, anglerFrame, heldFish, quadBezier, type V } from './motion';
 
 const wave = Math.sin;
 
@@ -44,9 +45,16 @@ function Asset({
       rotation={rot}
       scale={size}
       animation={swimming ? 0 : undefined}
-      allowOverlap={id === 'lagoon' || id === 'bed' || id.startsWith('oar-') || id === 'lifting-fish' || id === 'skiff' || id === 'landed-fish' || id === 'angler'}
+      allowOverlap={id === 'lagoon' || id === 'bed' || id.startsWith('oar-') || id === 'lifting-fish' || id === 'skiff' || id === 'landed-fish' || id.startsWith('angler-')}
     />
   );
+}
+
+function Sleeve({ file, id, a, b }: { file: string; id: string; a: V; b: V }) {
+  const dx=b[0]-a[0], dy=b[1]-a[1], dz=b[2]-a[2];
+  return <Asset id={id} file={file} at={a}
+    rot={rigRotation(Math.atan2(dx,dz),Math.atan2(Math.hypot(dx,dz),dy))}
+    size={[1,Math.max(0.001,Math.hypot(dx,dy,dz)),1]} />;
 }
 
 function Bead({
@@ -192,39 +200,18 @@ export function World({ s }: { s: State }) {
     sun = evening(s.frame);
 
   const cam = getCamera(s);
-  const bob = 0.024 * wave(t * 2.4) + 0.010 * wave(t * 3.7);
-  const hand = bodyPoint(s, 0.13, 0.71 + bob, 0.24);
-  const lift = s.rodPitch;
-  const baseTip = bodyPoint(s, 0.64 - 0.56 * lift, 1.28 + bob + 0.74 * lift, 0.99 - 0.42 * lift);
-  // First pass to obtain real-time fighting fish & bobber kinematics
-  const k = getFishingKinematics(s, baseTip);
-
-  // Rod bends dynamically directly toward the fighting fish's real-time water position!
-  const tension = s.lineLoad;
-  const pullTarget = s.phase === 'reel' ? k.fishPos : [s.castX, 0, s.castZ];
-  const tip: V = [
-    baseTip[0] + (pullTarget[0] - baseTip[0]) * 0.16 * tension,
-    baseTip[1] - 0.34 * tension,
-    baseTip[2] + (pullTarget[2] - baseTip[2]) * 0.16 * tension,
-  ];
-  const rodCtrl: V = [
-    (hand[0] + tip[0]) * 0.5 + (baseTip[0] - tip[0]) * 0.32,
-    (hand[1] + tip[1]) * 0.5 + 0.26 * (0.4 + tension),
-    (hand[2] + tip[2]) * 0.5 + (baseTip[2] - tip[2]) * 0.32,
-  ];
-
-  // Unified continuous character + oar + rod rig (ZERO 1-frame hard swaps across rowing, stowing, casting & holding!)
-  const rig = getUnifiedCharacterRig(s, k, hand, rodCtrl, tip);
-
+  const { k, rig } = anglerFrame(s);
+  const bob = k.bob;
   // Re-evaluate cast flying float from final interpolated rod tip
   const floatPos: V = s.phase === 'cast' ? getFishingKinematics(s, rig.rodTipWorld).floatPos : k.floatPos;
 
-  const line = ['cast', 'wait', 'bite', 'reel'].includes(s.phase);
-  const lineSag = s.phase === 'reel' ? 0.012 : s.phase === 'bite' ? 0.035 : 0.11;
+  const line = ['cast', 'wait', 'bite', 'reel', 'lift'].includes(s.phase);
+  const lineEnd: V = s.phase === 'lift' ? k.fishPos : floatPos;
+  const lineSag = s.phase === 'reel' || s.phase === 'lift' ? 0.012 : s.phase === 'bite' ? 0.035 : 0.11;
   const lineCtrl: V = [
-    (rig.rodTipWorld[0] + floatPos[0]) * 0.5,
-    (rig.rodTipWorld[1] + floatPos[1]) * 0.5 - lineSag,
-    (rig.rodTipWorld[2] + floatPos[2]) * 0.5,
+    (rig.rodTipWorld[0] + lineEnd[0]) * 0.5,
+    (rig.rodTipWorld[1] + lineEnd[1]) * 0.5 - lineSag,
+    (rig.rodTipWorld[2] + lineEnd[2]) * 0.5,
   ];
 
   const bow = bodyPoint(s, 1.48, 0.70 + bob, 0.0);
@@ -253,7 +240,7 @@ export function World({ s }: { s: State }) {
   const rodPts = Array.from({ length: 5 }, (_, i) =>
     quadBezier(rig.rodButtWorld, rig.rodCtrlWorld, rig.rodTipWorld, i / 4),
   );
-  const linePts = Array.from({ length: 7 }, (_, i) => quadBezier(rig.rodTipWorld, lineCtrl, floatPos, i / 6));
+  const linePts = Array.from({ length: 7 }, (_, i) => quadBezier(rig.rodTipWorld, lineCtrl, lineEnd, i / 6));
 
   return (
     <>
@@ -349,27 +336,19 @@ export function World({ s }: { s: State }) {
       })}
       <Asset id="skiff" at={[s.x, bob, s.z]} rot={[k.roll, s.heading, 0.009 * wave(t * 1.8)]} />
 
-      {/* Unified hip-pivoted fisherman torso (single continuous mesh across ALL phases -> zero pose snap!) */}
-      <Asset
-        id="angler"
-        file="fisher-row"
-        at={rig.torsoOffset}
-        rot={[k.roll, k.fisherYaw, rig.torsoPitch]}
-      />
+      <Asset id="angler-seat" at={rig.hip} rot={[0,rig.seatYaw,0]} />
+      <Asset id="angler-parka" at={rig.hip} rot={rig.torsoRotation} />
+      <Asset id="angler-head" at={rig.neck} rot={rig.headRotation} />
 
-      {/* Unified real-time 2-bone IK arms blending seamlessly across oars <-> rod <-> held catch! */}
       {rig.arms.map((arm) => {
         const tag = arm.sign < 0 ? 'row-l' : 'row-r';
-        const wrist = arm.handWorld.map((v,i) => v + 0.24 * (arm.elbowWorld[i] - v)) as V;
-        const thumb: V = [arm.handWorld[0] - arm.sign * 0.035, arm.handWorld[1] + 0.035, arm.handWorld[2] + 0.034];
+        const thumb: V = [arm.handWorld[0] - arm.sign * 0.027 * Math.cos(k.fisherYaw),
+          arm.handWorld[1] + 0.028, arm.handWorld[2] + arm.sign * 0.027 * Math.sin(k.fisherYaw)];
         return (
           <Fragment key={tag}>
-            <Stick id={tag + '-upper'} a={arm.shoulderWorld} b={arm.elbowWorld} r={0.072} color="#375c69" roughness={0.86} />
-            <Bead id={tag + '-elbow'} at={arm.elbowWorld} scale={[0.066, 0.066, 0.066]} color="#375c69" roughness={0.86} />
-            <Stick id={tag + '-fore'} a={arm.elbowWorld} b={arm.handWorld} r={0.067} color="#345462" roughness={0.68} />
-            <Stick id={tag + '-cuff'} a={wrist} b={arm.handWorld} r={0.069} color="#51483f" roughness={0.89} />
-            <Bead id={tag + '-thumb'} at={thumb} scale={[0.035,0.032,0.037]} color="#b77e53" />
-            <Bead id={tag + '-hand'} at={arm.handWorld} scale={[0.073, 0.069, 0.064]} color="#ae7046" roughness={0.68} />
+            <Sleeve file="angler-sleeve" id={'angler-'+tag+'-sleeve'} a={arm.shoulderWorld} b={arm.elbowWorld} />
+            <Sleeve file="angler-glove" id={'angler-'+tag+'-glove'} a={arm.elbowWorld} b={arm.handWorld} />
+            <Bead id={tag+'-thumb'} at={thumb} scale={[0.029,0.030,0.027]} color="#ac7951" />
           </Fragment>
         );
       })}
@@ -381,8 +360,7 @@ export function World({ s }: { s: State }) {
           id={'oar-' + oar.sign}
           file="oar"
           at={oar.pivotWorld}
-          rot={[oar.dip, oar.rotY, 0]}
-          size={1}
+          rot={oar.rotation}
         />
       ))}
 
@@ -429,6 +407,10 @@ export function World({ s }: { s: State }) {
           roughness={0.40}
         />
       ))}
+
+      <Stick id="rod-reel-foot" a={rig.grip} b={rig.spindle} r={0.012} color="#807153" />
+      <Stick id="rod-reel" a={rig.spindle} b={rig.hub} r={0.046} color="#485958" roughness={0.36} />
+      <Stick id="rod-crank" a={rig.hub} b={rig.crank} r={0.010} color="#b99764" roughness={0.38} />
 
       {/* Red cork bobber riding neatly at the rod tip whenever line is not cast */}
       {!line && s.phase !== 'lift' && (
@@ -534,8 +516,8 @@ export function World({ s }: { s: State }) {
         <Asset
           id="landed-fish"
           file={s.target}
-          at={bodyPoint({ ...s, heading: k.fisherYaw }, -0.14, 0.905 + bob, 0.45)}
-          rot={[0.025 * wave(t * 5), k.fisherYaw - 0.26, 0.08]}
+          at={heldFish(s,k.fisherYaw,bob)}
+          rot={[0.025 * wave(t * 5), k.fisherYaw - 0.14, 0.08]}
           size={s.size / 32}
         />
       )}
@@ -550,13 +532,7 @@ export function World({ s }: { s: State }) {
             rot={k.fishRot}
             size={s.size / 32}
           />
-          <Bead
-            id="cork-leap"
-            at={[k.fishPos[0] + 0.10, k.fishPos[1] + 0.14, k.fishPos[2]]}
-            scale={[0.066, 0.090, 0.066]}
-            color="#ef3c26"
-            roughness={0.22}
-          />
+
         </>
       )}
 

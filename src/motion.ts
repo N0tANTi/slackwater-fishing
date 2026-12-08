@@ -1,4 +1,5 @@
-import { clamp, FPS, smooth, type State } from './game';
+import { clamp, FPS, smooth, type State } from './game.ts';
+import { floatHeight, paddle, rigRotation, strokePhase } from './rowing.ts';
 
 export type V = [number, number, number];
 const wave = Math.sin;
@@ -123,30 +124,31 @@ function evalReelFish(s: State, age: number, reelVal: number, boatSide: V): V {
   const u = smooth(clamp(reelVal, 0, 1));
   const isChar = s.target === 'char';
   // Energetic S-curve darting fight underwater, tapering cleanly as the fish nears the boat gunwale
-  const envelope = Math.sin(clamp(reelVal, 0.04, 0.99) * Math.PI);
+  const envelope = Math.sin(clamp(reelVal, 0, 1) * Math.PI);
   const lateralAmp = (isChar ? 0.92 : 0.70) * envelope + 0.12 * (1 - u);
   const sway =
     Math.sin(age * 0.25 + (isChar ? 0.9 : 0.0)) * lateralAmp +
-    0.16 * Math.sin(age * 0.54) * (1 - u * 0.45);
+    0.16 * Math.sin(age * 0.54) * (1 - u);
   const surge = Math.cos(age * 0.36) * 0.18 * envelope;
   const bx = s.castX + (boatSide[0] - s.castX) * u;
   const bz = s.castZ + (boatSide[2] - s.castZ) * u;
-  const y = -0.09 + 0.055 * Math.sin(age * 0.65);
+  const y = -0.06 + (0.055 * Math.sin(age * 0.65) - 0.03) * (1-u);
   return [bx + px * sway + ux * surge, y, bz + pz * sway + uz * surge];
 }
 
 export function getFishingKinematics(s: State, tip: V): FishingKinematics {
   const t = s.frame / FPS;
   const age = s.frame - s.since;
-  const bob = 0.024 * wave(t * 2.4) + 0.010 * wave(t * 3.7);
+  const bob = floatHeight(s.frame);
   const roll = 0.015 * wave(t * 2.15);
   const speed = Math.min(1, Math.hypot(s.vx, s.vz) / 0.065);
   const rowDeploy = smooth(s.rowBlend);
-  const rodLift = smooth(s.rodBlend);
+  const rodLift = s.rodBlend;
   const holdWeight = smooth(s.holdBlend);
   const isRowing = rowDeploy > 0.01;
   const stroke = s.oarPhase;
-  const fisherYaw = s.heading + Math.atan2(-Math.sin(s.heading), Math.cos(s.heading)) * holdWeight;
+  const workYaw = s.heading + 0.22 - 1.75 * rowDeploy;
+  const fisherYaw = workYaw + Math.atan2(-Math.sin(workYaw), Math.cos(workYaw)) * holdWeight;
 
   // Exact water-surface landing spot beside starboard bow (continuous handoff from reel -> lift!)
   const boatSide = bodyPoint(s, 0.52, 0.0, 0.94);
@@ -199,15 +201,17 @@ export function getFishingKinematics(s: State, tip: V): FishingKinematics {
   } else if (s.phase === 'lift') {
     // Seamless parabolic leap from exact boatSide surface -> right into fisherman's cupped hands!
     const u = smooth(age / 21);
-    const holdTarget = bodyPoint({ ...s, heading: fisherYaw }, -0.14, 0.905 + bob, 0.45);
+    const holdTarget = heldFish(s,fisherYaw,bob);
     fishPos = [
       boatSide[0] + (holdTarget[0] - boatSide[0]) * u,
-      -0.06 + (holdTarget[1] + 0.06) * u + (s.target === 'smelt' ? 0.56 : 0.79) * Math.sin(u * Math.PI),
+      -0.06 + (holdTarget[1] + 0.06) * u + (s.target === 'smelt' ? 0.24 : 0.35) * Math.sin(u * Math.PI),
       boatSide[2] + (holdTarget[2] - boatSide[2]) * u,
     ];
+    floatPos = [fishPos[0],fishPos[1]+0.055,fishPos[2]];
     const pitch = 0.48 * Math.cos(u * Math.PI) * (1 - u) + 0.08 * u;
     const yaw = Math.atan2(-(holdTarget[2] - boatSide[2]), holdTarget[0] - boatSide[0]);
-    fishRot = [0.22 * wave(age * 0.5), yaw + (fisherYaw - 0.26 - yaw) * u, pitch];
+    const turn = fisherYaw - 0.14 - yaw;
+    fishRot = [0.16 * wave(age * 0.5) * (1-u), yaw + Math.atan2(Math.sin(turn),Math.cos(turn)) * u, pitch];
     fishTrail = boatSide;
   }
 
@@ -237,14 +241,15 @@ export function getFishingKinematics(s: State, tip: V): FishingKinematics {
   };
 }
 
-export interface OarRig {
-  sign: -1 | 1;
-  pivotWorld: V;
-  dip: number;
-  rotY: number;
-  gripWorld: V;
-  bladeWorld: V;
-  inWater: boolean;
+function fromJoint(origin: V, yaw: number, pitch: number, x: number, y: number, z: number): V {
+  const cz = z*Math.cos(pitch) + y*Math.sin(pitch);
+  return [origin[0] + x*Math.cos(yaw) + cz*Math.sin(yaw),
+    origin[1] + y*Math.cos(pitch) - z*Math.sin(pitch),
+    origin[2] - x*Math.sin(yaw) + cz*Math.cos(yaw)];
+}
+
+export function heldFish(s: State, yaw: number, bob: number): V {
+  return fromJoint(bodyPoint(s,-0.18,0.416+bob,0), yaw, 0, 0, 0.410, 0.327);
 }
 
 export interface ArmIK {
@@ -252,19 +257,6 @@ export interface ArmIK {
   shoulderWorld: V;
   elbowWorld: V;
   handWorld: V;
-}
-
-export interface UnifiedCharacterRig {
-  rowDeploy: number;
-  rodLift: number;
-  holdWeight: number;
-  torsoPitch: number;
-  torsoOffset: V;
-  oars: [OarRig, OarRig];
-  arms: [ArmIK, ArmIK];
-  rodButtWorld: V;
-  rodCtrlWorld: V;
-  rodTipWorld: V;
 }
 
 function lerpV(a: V, b: V, t: number): V {
@@ -296,175 +288,86 @@ function solveTwoBoneIK(shoulder: V, target: V, L1: number, L2: number, bendHint
   return [shoulder[0] + ux * a + bx * h, shoulder[1] + uy * a + by * h, shoulder[2] + uz * a + bz * h];
 }
 
-/**
- * Unified, 100% continuous character + oar + rod rig:
- * Zero hard-swaps! Hands smoothly escort oars back to stow, smoothly arc to lift the fishing rod
- * off the gunwale, track the casting/reeling rod butt, and smoothly cradle the caught fish.
- */
-export function getUnifiedCharacterRig(
-  s: State,
-  k: FishingKinematics,
-  activeRodHand: V,
-  activeRodCtrl: V,
-  activeRodTip: V,
-): UnifiedCharacterRig {
-  const rowDeploy = k.rowDeploy;
-  const rodLift = k.rodLift;
-  const holdWeight = k.holdWeight;
-  const bob = k.bob;
-  const stroke = k.stroke;
+export function getUnifiedCharacterRig(s: State, k: FishingKinematics, activeRodHand: V, activeRodCtrl: V, activeRodTip: V) {
+  const { rowDeploy, rodLift, holdWeight, fisherYaw, bob } = k;
+  const phase = strokePhase(k.stroke);
+  const hip = bodyPoint(s,-0.18,0.416+bob,0);
+  const seatYaw = s.heading - 1.44;
+  const torsoPitch = (0.024 + 0.25*Math.cos(phase - 0.22)*s.rowDirection) * rowDeploy
+    + (0.045 + 0.080*s.lineLoad - 0.095*s.rodPitch)*(1-rowDeploy);
+  const torsoYaw = fisherYaw + (0.045*Math.sin(phase) + 0.080*s.steerEffort)*rowDeploy;
+  const neck = fromJoint(hip,torsoYaw,torsoPitch,0,0.465,0.009);
+  const headYaw = fisherYaw + (1-rowDeploy)*(1-holdWeight)*0.18 + (0.22 + 0.085*Math.sin(phase-0.38))*rowDeploy;
+  const presentation = s.phase === 'catch' ? smooth((s.frame-s.since-4)/23) : 0;
+  const headPitch = 0.08 + 0.27*torsoPitch + 0.11*s.lineLoad - 0.13*rowDeploy - 0.12*presentation;
 
-  // === 1. SYMMETRICAL OARS WITH NATURAL LIFT-BEFORE-STOW CURVE ===
-  // Power phase (sin > 0): blades dip into water & sweep bow -> stern; recovery lifts blades clear.
-  const activeSweep = 0.46 * Math.cos(stroke);
-  const activeDip = 0.34 + 0.19 * Math.sin(stroke);
-
-  // Stowed along gunwales (blades tucked neatly toward stern)
-  const stowedSweep = -1.28;
-  const stowedDip = 0.16;
-
-  // Lift arc while deploying/stowing (rowDeploy in (0,1)): raises blades cleanly above the water as they swing!
-  const stowArcLift = Math.sin(rowDeploy * Math.PI) * 0.16;
-  const sweep = stowedSweep + (activeSweep - stowedSweep) * rowDeploy;
-  const dip = stowedDip + (activeDip - stowedDip) * rowDeploy - stowArcLift;
-
-  // === 2. CONTINUOUS HIP-PIVOTED TORSO LEAN (NO SNAP BETWEEN ROWING & FISHING!) ===
-  const rowLean = -0.22 * Math.cos(stroke) * rowDeploy;
-  const fishLean = 0.10 * s.rodPitch - 0.18 * s.lineLoad;
-  const torsoPitch = rowLean + fishLean * (1 - rowDeploy);
-
-  const hipX = -0.18;
-  const hipY = 0.42;
-  const cl = Math.cos(torsoPitch);
-  const sl = Math.sin(torsoPitch);
-  const rootOffX = hipX - (hipX * cl - hipY * sl);
-  const rootOffY = hipY - (hipX * sl + hipY * cl);
-
-  // Use fisherYaw so catch close-up turn smoothly rotates torso & shoulders together
-  const yawState = { ...s, heading: k.fisherYaw };
-  const torsoOffset = bodyPoint(yawState, rootOffX, bob + rootOffY, 0);
-
-  const buildOar = (sign: -1 | 1): OarRig => {
-    const px = 0.04;
-    const py = 0.39 + bob;
-    const pz = sign * 0.66;
-    const pivotWorld = bodyPoint(s, px, py, pz);
-
-    const rotY = s.heading + (sign > 0 ? sweep : Math.PI - sweep);
-    const ox = Math.cos(dip) * Math.sin(sweep);
-    const oy = -Math.sin(dip);
-    const oz = sign * Math.cos(dip) * Math.cos(sweep);
-
-    const gripLocal: V = [px - 0.36 * ox, py - 0.36 * oy, pz - 0.36 * oz];
-    const bladeLocal: V = [px + 0.84 * ox, py + 0.84 * oy, pz + 0.84 * oz];
-    const gripWorld = bodyPoint(s, gripLocal[0], gripLocal[1], gripLocal[2]);
-    const bladeWorld = bodyPoint(s, bladeLocal[0], bladeLocal[1], bladeLocal[2]);
-
-    return {
-      sign,
-      pivotWorld,
-      dip,
-      rotY,
-      gripWorld,
-      bladeWorld,
-      inWater: rowDeploy > 0.65 && bladeLocal[1] < 0.05,
-    };
+  const oarL = paddle(s,-1), oarR = paddle(s,1);
+  const stowedButt = bodyPoint(s, -0.055, 0.505 + bob, 0.30);
+  const stowedTip = bodyPoint(s, 1.36, 0.471 + bob, 0.38);
+  const rodRaise = smooth((rodLift-0.19)/0.81);
+  const handGrab = smooth(rodLift/0.78);
+  const pickup = (a: V,b: V,h: number): V => {
+    const p = lerpV(a,b,rodRaise);
+    p[1] += h*Math.sin(Math.PI*rodRaise);
+    return p;
   };
+  const rodButtWorld = pickup(stowedButt,activeRodHand,0.044);
+  const rodCtrlWorld = pickup(lerpV(stowedButt,stowedTip,0.5),activeRodCtrl,0.070);
+  const rodTipWorld = pickup(stowedTip,activeRodTip,0.094);
 
-  const oarL = buildOar(-1);
-  const oarR = buildOar(1);
-
-  // Rest stowed bamboo rod cleanly atop the starboard gunwale rail so reaching down to grab it NEVER clips the bench!
-  const stowedButt = bodyPoint(s, -0.58, 0.44 + bob, 0.54);
-  const stowedTip = bodyPoint(s, 1.46, 0.51 + bob, 0.35);
-  const stowedCtrl = lerpV(stowedButt, stowedTip, 0.5);
-
-  // True 2-phase physical rod pickup:
-  // Phase 1 (rodLift 0..0.44): rod stays resting on starboard gunwale while BOTH hands reach down cleanly to grasp the handle!
-  // Phase 2 (rodLift 0.36..1.0): ONLY AFTER hands grip the rod does it lift cleanly up into casting stance!
-  const handGrab = smooth(clamp(rodLift / 0.44, 0, 1));
-  const rodRaise = smooth(clamp((rodLift - 0.36) / 0.64, 0, 1));
-
-  const pickupArc = Math.sin(rodRaise * Math.PI) * 0.18;
-  const rodButtRaw = lerpV(stowedButt, activeRodHand, rodRaise);
-  const rodCtrlRaw = lerpV(stowedCtrl, activeRodCtrl, rodRaise);
-  const rodTipRaw = lerpV(stowedTip, activeRodTip, rodRaise);
-  const rodButtWorld: V = [rodButtRaw[0], rodButtRaw[1] + pickupArc * 0.65, rodButtRaw[2]];
-  const rodCtrlWorld: V = [rodCtrlRaw[0], rodCtrlRaw[1] + pickupArc * 0.85, rodCtrlRaw[2]];
-  const rodTipWorld: V = [rodTipRaw[0], rodTipRaw[1] + pickupArc, rodTipRaw[2]];
-
-  // === 4. UNIFIED 2-BONE IK ARMS BLENDING SEAMLESSLY BETWEEN OARS, ROD, AND HELD FISH ===
-  // When rowing/stowing oars: hands track oar handles smoothly while rowDeploy > 0.35,
-  // then release cleanly to reach for the rod or resting lap!
-  const gripFollow = smooth((rowDeploy - 0.18) / 0.62);
-
-  // Fishing hand targets: right hand grips rod butt, left hand supports lower grip / reel
-  const rodHandR = lerpV(bodyPoint(yawState, 0.05, 0.64 + bob, 0.18), rodButtWorld, handGrab);
-  const rodHandL = lerpV(
-    bodyPoint(yawState, 0.06, 0.65 + bob, 0.14),
-    lerpV(rodButtWorld, rodCtrlWorld, 0.18),
-    handGrab,
-  );
-
-  // Catch holding targets: both hands cup cleanly under the landed fish below his smile!
-  const spread = s.target === 'smelt' ? 0.085 : 0.145;
-  const holdHandL = bodyPoint(yawState, -0.14 - spread, 0.826 + bob, 0.415);
-  const holdHandR = bodyPoint(yawState, -0.14 + spread, 0.831 + bob, 0.425);
-
-  const buildArm = (sign: -1 | 1, oarGrip: V, fishTarget: V, holdTarget: V): ArmIK => {
-    // Smoothly blend shoulder anchor from rowing stance (x=-0.17, z=±0.21) to front-facing catch stance (x=-0.31/-0.02, z=+0.11)
-    const rowShX = -0.17;
-    const rowShZ = sign * 0.21;
-    const holdShX = sign < 0 ? -0.31 : -0.02;
-    const holdShZ = sign < 0 ? 0.10 : 0.12;
-    const baseShX = rowShX + (holdShX - rowShX) * holdWeight;
-    const baseShY = 0.76;
-    const shLocalX = hipX + (baseShX - hipX) * cl - (baseShY - hipY) * sl;
-    const shLocalY = hipY + (baseShX - hipX) * sl + (baseShY - hipY) * cl + bob;
-    const shLocalZ = rowShZ + (holdShZ - rowShZ) * holdWeight;
-    const shoulderWorld = bodyPoint(yawState, shLocalX, shLocalY, shLocalZ);
-
-    // Blend seamlessly: Fishing/Rest -> Rowing Oar Grip -> Holding Catch
-    let handTarget = lerpV(fishTarget, oarGrip, gripFollow);
-    // Add subtle graceful arc upward as hands transition between oar handles and fishing rod
-    const handTransitionArc = Math.sin(gripFollow * Math.PI) * 0.08;
-    handTarget = [handTarget[0], handTarget[1] + handTransitionArc, handTarget[2]];
-    handTarget = lerpV(handTarget, holdTarget, holdWeight);
-
-    const cH = Math.cos(k.fisherYaw);
-    const sH = Math.sin(k.fisherYaw);
-    const bendLocalX = -0.40;
-    const bendLocalY = -0.52;
-    const bendLocalZ = sign * 0.62;
-    const bendHint: V = [
-      cH * bendLocalX + sH * bendLocalZ,
-      bendLocalY,
-      -sH * bendLocalX + cH * bendLocalZ,
-    ];
-
-    const elbowWorld = solveTwoBoneIK(shoulderWorld, handTarget, 0.23, 0.24, bendHint);
-
-    return {
-      sign,
-      shoulderWorld,
-      elbowWorld,
-      handWorld: handTarget,
-    };
+  const grip = lerpV(rodButtWorld,rodCtrlWorld,0.16);
+  const dx = rodCtrlWorld[0]-rodButtWorld[0], dz = rodCtrlWorld[2]-rodButtWorld[2];
+  const len = Math.hypot(dx,dz) || 1;
+  const alongX = dx/len, alongZ = dz/len;
+  const spindle: V = [grip[0]-alongZ*0.050,grip[1]-0.052,grip[2]+alongX*0.050];
+  const hub: V = [spindle[0]-alongZ*0.060,spindle[1],spindle[2]+alongX*0.060];
+  const crank: V = [hub[0]+alongX*0.045*Math.sin(s.reelTurn), hub[1]+0.045*Math.cos(s.reelTurn),
+    hub[2]+alongZ*0.045*Math.sin(s.reelTurn)];
+  const turningHand: V = [crank[0]-alongZ*0.022,crank[1],crank[2]+alongX*0.022];
+  const gripFollow = rowDeploy;
+  const spread = s.target === 'smelt' ? 0.079 : 0.128;
+  const buildArm = (sign: -1 | 1, oarGrip: V): ArmIK => {
+    const shoulderWorld = fromJoint(hip,torsoYaw,torsoPitch,0.169*sign,0.376,0.005);
+    const rest = fromJoint(hip,torsoYaw,torsoPitch,sign*0.107,0.19,0.19);
+    const gripWeight = sign === 1 ? handGrab : smooth(rodLift);
+    const fishing = lerpV(rest,sign===1 ? rodButtWorld : turningHand,gripWeight);
+    const palm = fromJoint(hip,fisherYaw,0,sign*spread,0.355,0.314);
+    const reach = sign===1 ? smooth((holdWeight-0.21)/0.79) : smooth(holdWeight/0.80);
+    const handWorld = lerpV(lerpV(fishing,oarGrip,gripFollow),palm,reach);
+    handWorld[1] += Math.sin(Math.PI*gripFollow)*0.034;
+    const bendHint = fromJoint([0,0,0],torsoYaw,0,sign*0.65,-0.68,-0.46);
+    const elbowWorld = solveTwoBoneIK(shoulderWorld,handWorld,0.293,0.303,bendHint);
+    return {sign,shoulderWorld,elbowWorld,handWorld};
   };
+  return { rowDeploy, hip, seatYaw, neck, torsoRotation: rigRotation(torsoYaw,torsoPitch),
+    headRotation: rigRotation(headYaw,headPitch), oars: [oarL,oarR],
+    arms: [buildArm(-1,oarL.gripWorld),buildArm(1,oarR.gripWorld)],
+    rodButtWorld,rodCtrlWorld,rodTipWorld,grip,spindle,hub,crank };
+}
 
-  const armL = buildArm(-1, oarL.gripWorld, rodHandL, holdHandL);
-  const armR = buildArm(1, oarR.gripWorld, rodHandR, holdHandR);
+export function anglerFrame(s: State) {
+  const bob = floatHeight(s.frame);
+  // Draw the grip towards the chest under load, then let it travel forward as the rod lowers.
+  const hand = bodyPoint(s, 0.078 - 0.154*s.rodPitch, 0.710 + bob + 0.165*s.rodPitch, 0.191 + 0.045*s.lineLoad);
+  const lift = s.rodPitch;
+  const baseTip = bodyPoint(s, 0.64 - 0.56 * lift, 1.28 + bob + 0.74 * lift, 0.99 - 0.42 * lift);
+  // First pass to obtain real-time fighting fish & bobber kinematics
+  const k = getFishingKinematics(s, baseTip);
 
-  return {
-    rowDeploy,
-    rodLift,
-    holdWeight,
-    torsoPitch,
-    torsoOffset,
-    oars: [oarL, oarR],
-    arms: [armL, armR],
-    rodButtWorld,
-    rodCtrlWorld,
-    rodTipWorld,
-  };
+  // Rod bends dynamically directly toward the fighting fish's real-time water position!
+  const tension = s.lineLoad;
+  const pullTarget = s.phase === 'reel' ? k.fishPos : [s.castX, 0, s.castZ];
+  const tip: V = [
+    baseTip[0] + (pullTarget[0] - baseTip[0]) * 0.16 * tension,
+    baseTip[1] - 0.34 * tension,
+    baseTip[2] + (pullTarget[2] - baseTip[2]) * 0.16 * tension,
+  ];
+  const rodCtrl: V = [
+    (hand[0] + tip[0]) * 0.5 + (baseTip[0] - tip[0]) * 0.32,
+    (hand[1] + tip[1]) * 0.5 + 0.26 * (0.4 + tension),
+    (hand[2] + tip[2]) * 0.5 + (baseTip[2] - tip[2]) * 0.32,
+  ];
+
+  const rig = getUnifiedCharacterRig(s, k, hand, rodCtrl, tip);
+  return { k, rig };
 }

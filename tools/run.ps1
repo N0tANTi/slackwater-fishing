@@ -56,7 +56,7 @@ try {
         [IO.Directory]::Delete($stage)
     }
     $required = @('bed.glb','lagoon.glb','skiff.glb','oar.glb','smelt.glb','char.glb','yamame.glb','otter.glb','wave-normal.png',
-                  'fisher-rest.glb','fisher-hold.glb','fisher-cast.glb','fisher-row.glb','bgm.wav','lake.wav','cast.wav','plop.wav','strike.wav','land.wav')
+                  'angler-seat.glb','angler-parka.glb','angler-head.glb','angler-sleeve.glb','angler-glove.glb','bgm.wav','lake.wav','cast.wav','plop.wav','strike.wav','land.wav')
     $missing = $required | Where-Object { !(Test-Path -LiteralPath (Join-Path 'media' $_)) }
     $stamp = Join-Path $kit 'assets.revision'
     $inputs = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.py' | Sort-Object Name) + @(Get-Item -LiteralPath 'src/shoreline.json')

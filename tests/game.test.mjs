@@ -1,3 +1,5 @@
+import { anglerFrame, heldFish } from '../src/motion.ts';
+import { paddle } from '../src/rowing.ts';
 import assert from 'node:assert/strict';
 import { castLocation, demoKeys, demoStep, initial, openWater, sampleDemo, species, step } from '../src/game.ts';
 
@@ -76,4 +78,37 @@ const shortCast = simulate(35, { 0: [' '], 8: [] });
 assert.ok(Math.abs(shortCast[8].rodPitch - shortCast[7].rodPitch) < 0.1);
 assert.ok(demo[218].holdBlend > 0.5);
 assert.ok(demo[218].camZoom > 0 && demo[218].camZoom < 1);
-console.log('Passed: input, winter fish, casting, records, collision, missed bites, cancellation, replay, rod handoff and half-tick animation.');
+// Check the transform the renderer applies to the +Z paddle mesh against the grip and blade used by IK.
+const gap = (a,b) => Math.hypot(...a.map((v,i)=>v-b[i]));
+const shifted = (p,d,n) => p.map((v,i)=>v+d[i]*n);
+for (const heading of [-2.9,-0.55,0,1.57,2.57]) {
+  for (const phase of [-1.6,0.4,1.8,3.7]) {
+    const s = { ...initial, rowBlend: 1, heading, oarPhase: phase };
+    for (const side of [-1,1]) {
+      const blade = paddle(s,side);
+      const [x,y] = blade.rotation;
+      const axis = [Math.sin(y),-Math.sin(x)*Math.cos(y),Math.cos(x)*Math.cos(y)];
+      assert.ok(gap(shifted(blade.pivotWorld,axis,-0.37),blade.gripWorld)<1e-6);
+      assert.ok(gap(shifted(blade.pivotWorld,axis,0.88),blade.bladeWorld)<1e-6);
+    }
+  }
+}
+assert.ok(demo.some(s=>s.bladeMarks.every(Boolean)));
+let previous;
+for (let tick=0; tick<737; tick+=0.5) {
+  const state = sampleDemo(tick), {rig,k} = anglerFrame(state);
+  for (const [i,arm] of rig.arms.entries()) {
+    assert.ok(Math.abs(gap(arm.shoulderWorld,arm.elbowWorld)-0.293)<1e-5);
+    assert.ok(Math.abs(gap(arm.elbowWorld,arm.handWorld)-0.303)<1e-5);
+    if (k.rowDeploy===1) assert.ok(gap(arm.handWorld,rig.oars[i].gripWorld)<1e-6);
+    if (previous) assert.ok(gap(arm.handWorld,previous.arms[i].handWorld)<0.10);
+  }
+  if (state.phase==='catch' && k.holdWeight===1) {
+    const fish = heldFish(state,k.fisherYaw,k.bob);
+    assert.ok(rig.arms.every(a=>a.handWorld[1]<fish[1] && gap(a.handWorld,fish)<0.16));
+  }
+  previous=rig;
+}
+assert.ok(demo[198].reelTurn-demo[186].reelTurn>3.5);
+assert.ok(demo[219].rodBlend<0.2);
+console.log('Passed: winter fishing, replay, blade contact, grip alignment, arm reach, reeling and landing.');

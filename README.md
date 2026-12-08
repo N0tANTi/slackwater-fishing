@@ -29,10 +29,10 @@ Windows 10/11 x64，支持 DirectX 12 或 Vulkan。安装 Blender 5.2 后双击 
 .\tools\run.ps1 -PrepareOnly
 node --experimental-strip-types tests/game.test.mjs
 .\play.cmd -Demo
-New-Item -ItemType Directory -Force output/winter | Out-Null
+New-Item -ItemType Directory -Force output/winter/refinement | Out-Null
 .\.local\raea\bin\raea.exe scene stage demo.tsx
-.\.local\raea\bin\raea.exe render demo.tsx -o output/winter/native.mp4 --quality high
-ffmpeg -i output/winter/native.mp4 -c:v copy -c:a aac -b:a 192k -movflags +faststart output/winter/Winter-Inlet.mp4
+.\.local\raea\bin\raea.exe render demo.tsx -o output/winter/refinement/native.mp4 --quality high
+ffmpeg -i output/winter/refinement/native.mp4 -c:v copy -c:a aac -b:a 192k -movflags +faststart output/winter/refinement/Winter-Inlet-v2.mp4
 ```
 
 成片的 AAC 音轨用本机 FFmpeg 转换。逻辑测试使用 Node 24。交互入口是 `game.tsx`，双鱼获演示是 `demo.tsx`（1920×1080、60 fps、1476 帧）。试玩按每秒 30 个固定步长更新。演示从同一回放采样船、双手和镜头的中间姿态，按 60 fps 输出。`src/shoreline.json` 是 Blender 岸冰布景与游戏水域边界共用的坐标表。生成模型和音频在 `media/`，冬季视频与预览存放在本机 `output/winter/`。

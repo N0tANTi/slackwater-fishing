@@ -1,3 +1,4 @@
+import { paddle, type OarMark } from './rowing.ts';
 import shore from './shoreline.json' with { type: 'json' };
 
 export const FPS = 30;
@@ -54,6 +55,11 @@ export interface State {
   lineLoad: number;
   holdBlend: number;
   oarPhase: number;
+  rowDirection: number;
+  steerEffort: number;
+  bladeMarks: [OarMark | null, OarMark | null];
+  reelTurn: number;
+  winding: number;
   camZoom: number;
   camZoomV: number;
   camX: number;
@@ -97,6 +103,8 @@ export const initial: State = {
   lineLoad: 0,
   holdBlend: 0,
   oarPhase: -Math.PI * 0.5,
+  rowDirection: 1, steerEffort: 0, bladeMarks: [null, null],
+  reelTurn: 0, winding: 0,
   camZoom: 0,
   camZoomV: 0,
   camX: 0,
@@ -248,9 +256,11 @@ export function step(old: State, input: Input, frame: number): State {
 
   // Smooth continuous transition channels (zero 1-frame pops between rowing, stowing oars, casting, and holding catch!)
   const boatSpeed = Math.hypot(s.vx, s.vz);
-  const wantRow = s.phase === 'row' && (drive !== 0 || steer !== 0 || boatSpeed > 0.018);
-  s.rowBlend = clamp(old.rowBlend + (wantRow ? 0.095 : -0.075), 0, 1);
+  const wantRow = s.phase === 'row' && (drive !== 0 || steer !== 0);
+  s.rowBlend = clamp(old.rowBlend + (wantRow ? 0.061 : -0.049), 0, 1);
 
+  if (drive) s.rowDirection += (drive - s.rowDirection) * 0.20;
+  s.steerEffort += (steer - s.steerEffort) * 0.18;
   if (wantRow) {
     const speedFactor = clamp(boatSpeed / 0.055, 0.35, 1.15);
     s.oarPhase = old.oarPhase + 0.155 * speedFactor;
@@ -262,13 +272,25 @@ export function step(old: State, input: Input, frame: number): State {
     s.oarPhase = -Math.PI * 0.5;
   }
 
+  if (s.rowBlend || old.rowBlend) {
+    for (const side of [-1, 1] as const) {
+      const blade = paddle(s, side);
+      if (!blade.inWater && paddle(old, side).inWater) {
+        s.bladeMarks = [...s.bladeMarks];
+        s.bladeMarks[side === -1 ? 0 : 1] = [blade.bladeWorld[0], blade.bladeWorld[2], frame];
+      }
+    }
+  }
+  const winding = s.phase === 'reel' && action ? 1 : 0;
+  s.winding += (winding - s.winding) * 0.25;
+  s.reelTurn += s.winding * (s.target === 'smelt' ? 0.47 : 0.36);
   const newAge = frame - s.since;
   const wantHold = s.phase === 'catch' || (s.phase === 'lift' && newAge >= 9);
   s.holdBlend = clamp(old.holdBlend + (wantHold ? 0.083 : -0.081), 0, 1);
 
   let targetPitch = 0;
   if (s.phase === 'aim') targetPitch = smooth(newAge / 30);
-  if (s.phase === 'reel') targetPitch = 0.60 + 0.09 * Math.sin(newAge * 0.34);
+  if (s.phase === 'reel') targetPitch = 0.29 + 0.50 * smooth(s.reel / 0.70) + 0.12 * Math.sin(s.reel * Math.PI * 2);
   if (s.phase === 'lift' || s.phase === 'catch') targetPitch = 0.85;
   const pitchResponse = s.phase === 'cast' ? 0.36 : 0.24;
   s.rodPitch = old.rodPitch + (targetPitch - old.rodPitch) * pitchResponse;
@@ -279,8 +301,8 @@ export function step(old: State, input: Input, frame: number): State {
   const oarsStowed = s.rowBlend < 0.06;
   const wantRod =
     oarsStowed &&
-    (['aim', 'cast', 'wait', 'bite', 'reel', 'lift'].includes(s.phase) || (s.phase === 'row' && !wantRow));
-  s.rodBlend = clamp(old.rodBlend + (wantRod ? 0.062 : -0.115), 0, 1);
+    ((s.phase === 'lift' && newAge < 5) || ['aim', 'cast', 'wait', 'bite', 'reel'].includes(s.phase) || (s.phase === 'row' && !wantRow));
+  s.rodBlend = clamp(old.rodBlend + (wantRod ? 0.064 : -0.078), 0, 1);
 
   // 2nd-order critically damped cinema dolly spring (C1-smooth velocity, zero overshoot, zero camera-lurch!)
   const wantZoom = s.phase === 'lift' ? smooth((newAge - 4) / 17)
@@ -325,7 +347,7 @@ export function demoStep(s: State, _input: Input, frame: number): State {
 // The film samples the same fixed-tick replay as the game, including its discrete input and sound events.
 const replay: State[] = [];
 const continuous = ['x', 'z', 'vx', 'vz', 'heading', 'camZoom', 'camX', 'camZ',
-  'rowBlend', 'rodBlend', 'rodPitch', 'lineLoad', 'holdBlend'] as const;
+  'rowDirection', 'steerEffort', 'reelTurn', 'winding', 'rowBlend', 'rodBlend', 'rodPitch', 'lineLoad', 'holdBlend'] as const;
 
 export function sampleDemo(tick: number): State {
   const base = Math.floor(tick);

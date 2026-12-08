@@ -88,7 +88,16 @@ fn passing_wake(p: vec2<f32>, w: vec4<f32>) -> f32 {
   return ring * (0.48 + 0.52 * arc_mask) * min(1.35, boost);
 }
 
-// Four wave trains of different length. Fade the steep short waves at their pixel footprint.
+// A blade sheds a short-lived patch of ripples at its exit point; the boat can glide away.
+fn blade_ripple(p: vec2<f32>, mark: vec4<f32>, texture_noise: f32) -> f32 {
+  let rel = (p - mark.xy) * vec2<f32>(0.91,1.06);
+  let r = length(rel) + 0.035*(texture_noise-0.5);
+  let front = 0.08 + 0.52*mark.z;
+  let edge = exp(-26.0*abs(r-front)) + 0.28*exp(-32.0*abs(r-front+0.11));
+  return mark.w*mark.w * smoothstep(0.0,0.13,mark.z) * edge * smoothstep(0.17,0.70,texture_noise);
+}
+
+// Wave trains of different length. Fade the steep short waves at their pixel footprint.
 fn slope(p: vec2<f32>, t: f32, dir: vec2<f32>, k: f32, speed: f32, steep: f32, pixel: f32) -> vec2<f32> {
   let keep = 1.0 - smoothstep(0.55, 1.5, k * pixel);
   return dir * (steep * cos(dot(p,dir) * k - t * speed)) * keep;
@@ -118,19 +127,41 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
   let micro = noise(p * 4.2 + warp * 2.2 + vec2<f32>(-0.35 * t, 0.28 * t));
 
   let pixel = max(length(dpdx(p)),length(dpdy(p)));
-  let q = p + 0.95 * warp;
-  let grad = slope(q,t,vec2<f32>(0.26,0.966),6.9,2.1,0.099,pixel)
-    + slope(q,t,vec2<f32>(-0.32,0.947),12.3,3.7,0.069,pixel)
-    + slope(q,t,vec2<f32>(0.62,0.785),19.8,4.4,0.069,pixel)
-    + slope(q,t,vec2<f32>(-0.08,0.997),34.6,5.8,0.034,pixel);
+  // Longer swell changes the horizon reflected by each patch. Capillary waves break
+  // its sun path into many short strokes, narrowing the crests as the wind eases.
+  let gust = noise(p*0.41 + vec2<f32>(-0.042*t,0.027*t));
+  let q = p + 0.82*warp + vec2<f32>(0.27*sin(p.y*1.17-t*0.31),0.17*sin(p.x*1.09+t*0.22));
+  let long_slope = slope(q,t,vec2<f32>(0.93,0.368),1.7,1.55,0.103,pixel)
+    + slope(q,t,vec2<f32>(-0.28,0.96),3.55,2.24,0.119,pixel);
+  let capillary = slope(q,t,vec2<f32>(0.19,0.982),10.7,3.64,0.101,pixel)
+    + slope(q,t,vec2<f32>(-0.24,0.971),19.4,5.42,0.069,pixel)
+    + slope(q,t,vec2<f32>(0.39,0.921),32.8,7.05,0.045,pixel)
+    + slope(q,t,vec2<f32>(-0.12,0.993),50.1,8.44,0.027,pixel);
+  let crossing = slope(q,t,vec2<f32>(0.80,0.60),12.7,3.9,0.079,pixel)
+    + slope(q,t,vec2<f32>(0.71,-0.704),25.2,6.19,0.047,pixel);
+  let grad = crossing * (0.32+gust) + long_slope + capillary * (0.51+0.73*gust);
   let n = normalize(vec3<f32>(-grad.x,1.0,-grad.y));
   let eye = normalize(vec3<f32>(water_clock.w, otter_pose.w, lantern_pose.w) - in.world_position.xyz);
   let sky_ray = reflect(-eye,n);
-  let sun_direction = normalize(mix(vec3<f32>(0.32,0.71,-0.65),vec3<f32>(0.36,0.62,-0.71),gold));
-  let facet = max(dot(n,normalize(sun_direction+eye)),0.0);
-  let sun_lane = smoothstep(0.26,0.61,fbm(p*0.29 + vec2<f32>(0.0,t*0.014)));
-  let breakup = noise(vec2<f32>(p.x*8.4,p.y*17.0) + warp*4.6 + vec2<f32>(-0.25*t,0.7*t));
-  let liquid_glint = smoothstep(0.24,0.98,pow(facet,610.0)) * (0.24+0.76*smoothstep(0.27,0.72,breakup)) * (0.20 + 0.80*sun_lane) * (0.60+0.40*micro);
+  let sun_direction = normalize(mix(vec3<f32>(0.16,0.68,-0.72),vec3<f32>(0.23,0.59,-0.78),gold));
+  let half_vec = normalize(sun_direction+eye);
+  let miss = grad + half_vec.xz/max(half_vec.y,0.01);
+  let facet = exp(-dot(miss,miss)*680.0);
+  let crest_phase = dot(q,vec2<f32>(3.6,34.1))-t*6.3 + 2.1*micro;
+  let crest = sin(crest_phase);
+  let aa = clamp(fwidth(crest),0.07,0.50);
+  let broken_sun = smoothstep(0.18-aa,0.60+aa,crest) * (0.28+0.72*micro);
+  let sun_tip = smoothstep(0.25,0.91,facet) * (0.26+1.68*broken_sun);
+  // Only a few tilted facets reflect the two pale openings in the winter sky.
+  let gap1 = normalize(eye + normalize(vec3<f32>(-0.51,0.64,-0.64)));
+  let gap2 = normalize(eye + normalize(vec3<f32>(0.64,0.57,-0.52)));
+  let g1 = grad + gap1.xz / gap1.y;
+  let g2 = grad + gap2.xz / gap2.y;
+  let gap_light = max(exp(-dot(g1,g1)*950.0),0.72*exp(-dot(g2,g2)*1060.0));
+  let liquid_glint = sun_tip + 0.080*facet + gap_light * (0.26+1.16*broken_sun) * (1.0-0.56*gold);
+  // Broader skylight survives between the bright peaks, with both a pale and a dark side.
+  let sky_band = exp(-dot(miss*vec2<f32>(2.0,1.0),miss)*28.0);
+  let sky_ripple = sky_band * (0.48+0.52*crest) * (0.45+0.55*gust);
   let fresnel = 0.023 + 0.977*pow(1.0-max(dot(n,eye),0.0),5.0);
   let wooded = max(max(reflected_pine(p,sky_ray,pine_a),reflected_pine(p,sky_ray,pine_b)),
                    max(reflected_pine(p,sky_ray,pine_c),reflected_pine(p,sky_ray,pine_d)));
@@ -144,8 +175,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
   let bow_taper = mix(1.0, 0.42, smoothstep(0.2, 1.85, boat.x));
   let hull_d = length(vec2<f32>(boat.x / 1.84, boat.y / (0.72 * bow_taper)));
   // Crisp thin stylized crescent foam hugging the skiff waterline
-  let hull_rim = exp(-42.0 * abs(hull_d - 1.04)) * smoothstep(0.24, 0.58, micro);
-  let stern_arc = exp(-46.0 * abs(hull_d - 1.24)) * (1.0 - smoothstep(-0.9, 0.1, boat.x)) * 0.75;
+  let hull_rim = exp(-56.0 * abs(hull_d - 1.02 - 0.019*(micro-0.5))) * smoothstep(0.42, 0.78, micro);
+  let stern_arc = exp(-46.0 * abs(hull_d - 1.24)) * (1.0 - smoothstep(-0.9, 0.1, boat.x)) * boat_pose.w * 0.36;
 
   let trail = max(-boat.x, 0.0);
   let spread = 0.52 + 0.17 * trail + 0.028 * trail * sin(trail*2.35-t*2.1) + 0.055*(warp.x-0.5);
@@ -179,7 +210,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
   let otter_rim = exp(-48.0 * abs(o_dist - 0.36)) * (0.45 + 0.55 * smoothstep(-0.2, 0.5, sin(o_ang * 2.0 + t * 1.5))) * 0.72;
   let otter_ring = smoothstep(0.80, 0.95, sin(o_dist * 20.0 - t * 3.8)) * exp(-3.4 * o_dist) * smoothstep(0.32, 0.45, o_dist) * 0.45;
 
-  let trailing = (passing_wake(p, ripple_a) + passing_wake(p, ripple_b) + passing_wake(p, ripple_c));
+  let trailing = 0.44*(blade_ripple(p,ripple_a,micro)+blade_ripple(p,ripple_b,micro)) + 0.40*passing_wake(p,ripple_c);
 
   let day_tint = mix(vec3<f32>(0.006, 0.103, 0.091), vec3<f32>(0.002, 0.039, 0.052), depth_t);
   let dusk_tint = mix(vec3<f32>(0.020, 0.105, 0.149), vec3<f32>(0.007, 0.039, 0.082), depth_t);
@@ -194,19 +225,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
   let caustic_col = mix(vec3<f32>(0.36, 0.68, 0.60), vec3<f32>(0.78, 0.66, 0.38), gold * 0.72);
   let sky = mix(vec3<f32>(0.27,0.48,0.56),vec3<f32>(0.035,0.112,0.103),wooded);
   let shore_dark = 1.0 - 0.33 * wooded;
-  var col = base_tint * shore_dark + caustic_col * caustics * 0.17 + warm_glow
+  var col = base_tint * shore_dark * (0.86 + 0.20*swell) + caustic_col * caustics * 0.090 + warm_glow
     + sky * (fresnel * 1.70 + 0.034 * (1.0 - n.y));
 
-  let line_amt = clamp(hull_rim * 0.43 + stern_arc * 0.29 + wake + rings + fight_ring + sp_ring + sp_outer + trailing + otter_rim + otter_ring, 0.0, 1.0);
-  let glint_amt = clamp(liquid_glint * 2.30, 0.0, 1.0);
+  col += mix(vec3<f32>(0.044,0.092,0.102),vec3<f32>(0.15,0.13,0.097),gold)*sky_ripple;
+  let line_amt = clamp(hull_rim * 0.17 + stern_arc * 0.18 + wake + rings + fight_ring + sp_ring + sp_outer + trailing + otter_rim * 0.37 + otter_ring * 0.7, 0.0, 1.0);
+  let glint_amt = clamp(liquid_glint,0.0,1.0);
 
   let line_col = mix(vec3<f32>(0.96, 1.00, 0.98), vec3<f32>(1.12, 0.98, 0.82), clamp(gold * 0.52 + lantern_pool, 0.0, 1.0));
   let glint_col = mix(vec3<f32>(1.42, 1.48, 1.40), vec3<f32>(1.78, 1.44, 0.82), clamp(gold * 0.78 + lantern_pool * 0.5, 0.0, 1.0));
 
   col = mix(col, line_col, line_amt * 0.90);
-  col = mix(col, glint_col, glint_amt);
+  col += glint_col * (glint_amt*1.63 + 0.056*sky_ripple);
 
-  let water_alpha = mix(0.29, 0.53, depth_t) + 0.042 * swell + 0.24 * wooded + 0.28*fresnel + lantern_pool * 0.16;
-  let alpha = clamp(water_alpha + line_amt * 0.62 + glint_amt * 0.68, 0.16, 0.96);
+  let water_alpha = mix(0.31, 0.55, depth_t) + 0.042 * swell + 0.24 * wooded + 0.28*fresnel + lantern_pool * 0.16;
+  let alpha = clamp(water_alpha + line_amt * 0.62 + glint_amt * 0.66 + 0.05*sky_ripple, 0.16, 0.96);
   return vec4<f32>(col, alpha);
 }

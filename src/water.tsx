@@ -40,6 +40,13 @@ export function Water({
     return point ? [point[0], point[1], (s.frame - point[2]) / FPS, point[4]] : [0, 0, 0, 0];
   };
 
+  const bladeWake = (i: 0 | 1) => {
+    const mark = s.bladeMarks[i];
+    if (!mark) return [0,0,0,0];
+    const seconds = (s.frame-mark[2])/FPS;
+    return [mark[0],mark[1],seconds,Math.max(0,1-seconds/1.65)];
+  };
+
   // During lift, anchor float_pose at the exact water breakout point so the splash ring explodes right under the leaping fish!
   const fx = s.phase === 'lift' ? splashOrigin[0] : floatPos[0];
   const fz = s.phase === 'lift' ? splashOrigin[1] : floatPos[2];
@@ -52,8 +59,8 @@ export function Water({
     <>
       <Mesh3d name="water-refraction" castShadow={false} receiveShadow={false} allowOverlap transform={Transform.fromXyz(0,-0.025,0)}>
         <Plane3d half_size={[28,28]} />
-        <StandardMaterial base_color="#ceede4" specular_transmission={1} ior={1.16} thickness={0.16}
-          attenuation_color="#398580" attenuation_distance={0.95} reflectance={0.18} perceptual_roughness={0.16}
+        <StandardMaterial base_color="#bfe7e5" specular_transmission={1} ior={1.16} thickness={0.16}
+          attenuation_color="#307f7d" attenuation_distance={0.95} reflectance={0.18} perceptual_roughness={0.16}
           normal_map_texture={staticFile('wave-normal.png')}
           uv_transform={Affine2.fromScaleAngleTranslation([18,18],0.10,[s.frame*0.00037,s.frame*0.00024])} />
       </Mesh3d>
@@ -66,8 +73,8 @@ export function Water({
             water_clock: [s.frame / FPS, sun, splashT, camera[0]],
             boat_pose: [s.x, s.z, s.heading, Math.min(1, Math.hypot(s.vx, s.vz) * 18)],
             float_pose: [fx, fz, floating ? 1 : 0, biting],
-            ripple_a: trail(2),
-            ripple_b: trail(5),
+            ripple_a: bladeWake(0),
+            ripple_b: bladeWake(1),
             ripple_c: rippleC,
             otter_pose: [otter[0], otter[1], otter[2], camera[1]],
             lantern_pose: [bow[0], bow[2], lanternOn, camera[2]],
