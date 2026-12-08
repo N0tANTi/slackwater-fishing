@@ -30,9 +30,10 @@ export function getCamera(s: State): CameraInfo {
   const zoom = clamp(s.camZoom, 0, 1);
   const aimX = s.camX;
   const aimZ = s.camZ;
-  const camY = 9.05 - 4.9 * zoom;
-  const camZOff = 6.95 - 2.39 * zoom;
-  const lookY = 0.06 + zoom * 0.18;
+  // A fixed pitch lets the camera dolly toward the hands without a turn at the ends.
+  const camZOff = 7.60 - 3.96 * zoom;
+  const lookY = 0.12 + zoom * 0.38;
+  const camY = lookY + camZOff * 0.98;
   return {
     pos: [aimX, camY, aimZ + camZOff],
     lookAt: [aimX, lookY, aimZ],
@@ -120,12 +121,12 @@ function evalReelFish(s: State, age: number, reelVal: number, boatSide: V): V {
   const px = -uz,
     pz = ux;
   const u = smooth(clamp(reelVal, 0, 1));
-  const isCarp = s.target === 'carp';
+  const isChar = s.target === 'char';
   // Energetic S-curve darting fight underwater, tapering cleanly as the fish nears the boat gunwale
   const envelope = Math.sin(clamp(reelVal, 0.04, 0.99) * Math.PI);
-  const lateralAmp = (isCarp ? 0.92 : 0.70) * envelope + 0.12 * (1 - u);
+  const lateralAmp = (isChar ? 0.92 : 0.70) * envelope + 0.12 * (1 - u);
   const sway =
-    Math.sin(age * 0.25 + (isCarp ? 0.9 : 0.0)) * lateralAmp +
+    Math.sin(age * 0.25 + (isChar ? 0.9 : 0.0)) * lateralAmp +
     0.16 * Math.sin(age * 0.54) * (1 - u * 0.45);
   const surge = Math.cos(age * 0.36) * 0.18 * envelope;
   const bx = s.castX + (boatSide[0] - s.castX) * u;
@@ -137,7 +138,6 @@ function evalReelFish(s: State, age: number, reelVal: number, boatSide: V): V {
 export function getFishingKinematics(s: State, tip: V): FishingKinematics {
   const t = s.frame / FPS;
   const age = s.frame - s.since;
-  const hold = s.phase === 'catch';
   const bob = 0.024 * wave(t * 2.4) + 0.010 * wave(t * 3.7);
   const roll = 0.015 * wave(t * 2.15);
   const speed = Math.min(1, Math.hypot(s.vx, s.vz) / 0.065);
@@ -146,9 +146,7 @@ export function getFishingKinematics(s: State, tip: V): FishingKinematics {
   const holdWeight = smooth(s.holdBlend);
   const isRowing = rowDeploy > 0.01;
   const stroke = s.oarPhase;
-  const fisherYaw = hold
-    ? s.heading + Math.atan2(-Math.sin(s.heading), Math.cos(s.heading)) * smooth(age / 13)
-    : s.heading;
+  const fisherYaw = s.heading + Math.atan2(-Math.sin(s.heading), Math.cos(s.heading)) * holdWeight;
 
   // Exact water-surface landing spot beside starboard bow (continuous handoff from reel -> lift!)
   const boatSide = bodyPoint(s, 0.52, 0.0, 0.94);
@@ -174,7 +172,9 @@ export function getFishingKinematics(s: State, tip: V): FishingKinematics {
     fishRot = [0, yaw + 0.08 * wave(t * 6), 0.05 * wave(t * 5)];
     fishTrail = prev;
   } else if (s.phase === 'bite') {
-    floatPos[1] = -0.026 + 0.082 * wave(age * 0.62);
+    const tap = s.target === 'smelt' ? 0.07 * Math.cos(age * 0.84)
+      : s.target === 'char' ? 0.055 - 0.17 * smooth(age / 16) : 0.074 * Math.cos(age * 0.50);
+    floatPos[1] = -0.012 + tap;
     const dx = s.castX - boatSide[0];
     const dz = s.castZ - boatSide[2];
     const baseYaw = Math.atan2(-dz, dx) + Math.PI;
@@ -199,15 +199,15 @@ export function getFishingKinematics(s: State, tip: V): FishingKinematics {
   } else if (s.phase === 'lift') {
     // Seamless parabolic leap from exact boatSide surface -> right into fisherman's cupped hands!
     const u = smooth(age / 21);
-    const holdTarget = bodyPoint({ ...s, heading: fisherYaw }, -0.14, 0.76 + bob, 0.36);
+    const holdTarget = bodyPoint({ ...s, heading: fisherYaw }, -0.14, 0.905 + bob, 0.45);
     fishPos = [
       boatSide[0] + (holdTarget[0] - boatSide[0]) * u,
-      -0.06 + (holdTarget[1] + 0.06) * u + 1.05 * Math.sin(u * Math.PI),
+      -0.06 + (holdTarget[1] + 0.06) * u + (s.target === 'smelt' ? 0.56 : 0.79) * Math.sin(u * Math.PI),
       boatSide[2] + (holdTarget[2] - boatSide[2]) * u,
     ];
-    const pitch = 0.55 * Math.cos(u * Math.PI);
+    const pitch = 0.48 * Math.cos(u * Math.PI) * (1 - u) + 0.08 * u;
     const yaw = Math.atan2(-(holdTarget[2] - boatSide[2]), holdTarget[0] - boatSide[0]);
-    fishRot = [0.22 * wave(age * 0.5), yaw + (fisherYaw + 0.04 - yaw) * u, pitch];
+    fishRot = [0.22 * wave(age * 0.5), yaw + (fisherYaw - 0.26 - yaw) * u, pitch];
     fishTrail = boatSide;
   }
 
@@ -308,7 +308,6 @@ export function getUnifiedCharacterRig(
   activeRodCtrl: V,
   activeRodTip: V,
 ): UnifiedCharacterRig {
-  const age = s.frame - s.since;
   const rowDeploy = k.rowDeploy;
   const rodLift = k.rodLift;
   const holdWeight = k.holdWeight;
@@ -331,12 +330,7 @@ export function getUnifiedCharacterRig(
 
   // === 2. CONTINUOUS HIP-PIVOTED TORSO LEAN (NO SNAP BETWEEN ROWING & FISHING!) ===
   const rowLean = -0.22 * Math.cos(stroke) * rowDeploy;
-  const fishLean =
-    s.phase === 'cast'
-      ? 0.09 * (1 - smooth(age / 20))
-      : s.phase === 'reel'
-        ? -0.11 * (0.45 + 0.55 * wave(age * 0.42))
-        : 0;
+  const fishLean = 0.10 * s.rodPitch - 0.18 * s.lineLoad;
   const torsoPitch = rowLean + fishLean * (1 - rowDeploy);
 
   const hipX = -0.18;
@@ -380,16 +374,21 @@ export function getUnifiedCharacterRig(
   const oarL = buildOar(-1);
   const oarR = buildOar(1);
 
-  // === 3. SMOOTHLY INTERPOLATED FISHING ROD (NEVER TELEPORTS FROM GUNWALE TO HAND!) ===
-  const stowedButt = bodyPoint(s, -0.78, 0.35 + bob, 0.48);
-  const stowedTip = bodyPoint(s, 1.38, 0.47 + bob, 0.32);
+  // Rest stowed bamboo rod cleanly atop the starboard gunwale rail so reaching down to grab it NEVER clips the bench!
+  const stowedButt = bodyPoint(s, -0.58, 0.44 + bob, 0.54);
+  const stowedTip = bodyPoint(s, 1.46, 0.51 + bob, 0.35);
   const stowedCtrl = lerpV(stowedButt, stowedTip, 0.5);
 
-  // Gentle vertical lift arc as the fisherman picks up or lays down the rod over the gunwale
-  const pickupArc = Math.sin(rodLift * Math.PI) * 0.16;
-  const rodButtRaw = lerpV(stowedButt, activeRodHand, rodLift);
-  const rodCtrlRaw = lerpV(stowedCtrl, activeRodCtrl, rodLift);
-  const rodTipRaw = lerpV(stowedTip, activeRodTip, rodLift);
+  // True 2-phase physical rod pickup:
+  // Phase 1 (rodLift 0..0.44): rod stays resting on starboard gunwale while BOTH hands reach down cleanly to grasp the handle!
+  // Phase 2 (rodLift 0.36..1.0): ONLY AFTER hands grip the rod does it lift cleanly up into casting stance!
+  const handGrab = smooth(clamp(rodLift / 0.44, 0, 1));
+  const rodRaise = smooth(clamp((rodLift - 0.36) / 0.64, 0, 1));
+
+  const pickupArc = Math.sin(rodRaise * Math.PI) * 0.18;
+  const rodButtRaw = lerpV(stowedButt, activeRodHand, rodRaise);
+  const rodCtrlRaw = lerpV(stowedCtrl, activeRodCtrl, rodRaise);
+  const rodTipRaw = lerpV(stowedTip, activeRodTip, rodRaise);
   const rodButtWorld: V = [rodButtRaw[0], rodButtRaw[1] + pickupArc * 0.65, rodButtRaw[2]];
   const rodCtrlWorld: V = [rodCtrlRaw[0], rodCtrlRaw[1] + pickupArc * 0.85, rodCtrlRaw[2]];
   const rodTipWorld: V = [rodTipRaw[0], rodTipRaw[1] + pickupArc, rodTipRaw[2]];
@@ -400,16 +399,17 @@ export function getUnifiedCharacterRig(
   const gripFollow = smooth((rowDeploy - 0.18) / 0.62);
 
   // Fishing hand targets: right hand grips rod butt, left hand supports lower grip / reel
-  const rodHandR = rodButtWorld;
+  const rodHandR = lerpV(bodyPoint(yawState, 0.05, 0.64 + bob, 0.18), rodButtWorld, handGrab);
   const rodHandL = lerpV(
     bodyPoint(yawState, 0.06, 0.65 + bob, 0.14),
     lerpV(rodButtWorld, rodCtrlWorld, 0.18),
-    rodLift,
+    handGrab,
   );
 
   // Catch holding targets: both hands cup cleanly under the landed fish below his smile!
-  const holdHandL = bodyPoint(yawState, -0.34, 0.72 + bob, 0.33);
-  const holdHandR = bodyPoint(yawState, 0.06, 0.71 + bob, 0.34);
+  const spread = s.target === 'smelt' ? 0.085 : 0.145;
+  const holdHandL = bodyPoint(yawState, -0.14 - spread, 0.826 + bob, 0.415);
+  const holdHandR = bodyPoint(yawState, -0.14 + spread, 0.831 + bob, 0.425);
 
   const buildArm = (sign: -1 | 1, oarGrip: V, fishTarget: V, holdTarget: V): ArmIK => {
     // Smoothly blend shoulder anchor from rowing stance (x=-0.17, z=±0.21) to front-facing catch stance (x=-0.31/-0.02, z=+0.11)

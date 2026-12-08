@@ -5,6 +5,7 @@ import random
 from pathlib import Path
 import bpy
 from mathutils import Vector
+from surfaces import TEXTURES, material_image, texture_faces
 
 OUT = Path(__file__).resolve().parents[1] / "media"
 OUT.mkdir(exist_ok=True)
@@ -18,6 +19,7 @@ MATERIAL_SPECS = {
     "wood": {"roughness": 0.58, "metallic": 0.0, "coat": 0.12, "coat_rough": 0.38, "emit": 0.0},
     "metal": {"roughness": 0.30, "metallic": 0.86, "coat": 0.10, "coat_rough": 0.25, "emit": 0.0},
     "wet": {"roughness": 0.30, "metallic": 0.03, "coat": 0.62, "coat_rough": 0.18, "emit": 0.0},
+    "scales": {"roughness": 0.32, "metallic": 0.12, "coat": 0.46, "coat_rough": 0.21, "emit": 0.0},
     "fin": {"roughness": 0.38, "metallic": 0.0, "coat": 0.32, "coat_rough": 0.25, "emit": 0.0},
     "skin": {"roughness": 0.68, "metallic": 0.0, "coat": 0.04, "coat_rough": 0.42, "emit": 0.0},
     "foliage": {"roughness": 0.74, "metallic": 0.0, "coat": 0.06, "coat_rough": 0.45, "emit": 0.0},
@@ -48,7 +50,12 @@ def _build_material(slot_name):
         bsdf.inputs["Coat Weight"].default_value = spec["coat"]
     if "Coat Roughness" in bsdf.inputs:
         bsdf.inputs["Coat Roughness"].default_value = spec["coat_rough"]
-    mat.node_tree.links.new(vc.outputs["Color"], bsdf.inputs["Base Color"])
+    if slot_name in TEXTURES:
+        texture = nodes.new("ShaderNodeTexImage")
+        texture.image = material_image(TEXTURES[slot_name][0])
+        mat.node_tree.links.new(texture.outputs["Color"], bsdf.inputs["Base Color"])
+    else:
+        mat.node_tree.links.new(vc.outputs["Color"], bsdf.inputs["Base Color"])
     if spec["emit"] > 0 and "Emission Color" in bsdf.inputs and "Emission Strength" in bsdf.inputs:
         mat.node_tree.links.new(vc.outputs["Color"], bsdf.inputs["Emission Color"])
         bsdf.inputs["Emission Strength"].default_value = spec["emit"]
@@ -185,13 +192,17 @@ class PaintedMesh:
 
         if material_override is not None:
             material_override(mesh, obj)
+        elif any(slot in TEXTURES for slot in used_slots):
+            texture_faces(mesh, self.face_mats)
 
-        if name in ("perch", "carp", "koi", "minnow", "ray"):
+        if name in ("smelt", "char", "yamame"):
             obj.shape_key_add(name="Rest")
             bend = obj.shape_key_add(name="Tail sweep")
+            sweep_amp = 0.08 if name == "smelt" else 0.12
+            sweep_span = 0.46
             for v in bend.data:
-                weight = min(1.0, max(0.0, (-v.co.x - 0.01) / 0.48))
-                v.co.y += 0.14 * weight * weight
+                weight = min(1.0, max(0.0, (-v.co.x - 0.01) / sweep_span))
+                v.co.y += sweep_amp * weight * weight
             bend.slider_min = -1.0
             for frame, value in [(1, 0), (7, 1), (13, 0), (19, -1), (25, 0)]:
                 bend.value = value
@@ -206,5 +217,6 @@ class PaintedMesh:
             use_selection=True,
             export_yup=True,
             export_attributes=False,
+            export_vertex_color="ACTIVE",
             export_animation_mode="ACTIONS",
         )

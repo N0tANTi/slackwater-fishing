@@ -192,6 +192,14 @@ def compose_bgm():
         _mix_in(left, right, tone, onset, gain, 0.22, sr)
 
     # Warm stereo lakeside reverb
+    for onset, frequency, pan in [(0.8, 698.46, -0.24), (3.4, 1046.5, 0.30), (7.8, 880, -0.15),
+                                  (13.3, 783.99, 0.28), (18.2, 698.46, -0.16), (21.6, 1046.5, 0.19)]:
+        time = np.arange(int(sr * 1.8)) / sr
+        bell = np.sin(2*pi*frequency*time) * np.exp(-2.7*time)
+        bell += 0.28 * np.sin(2*pi*frequency*2.73*time) * np.exp(-5.1*time)
+        bell *= np.minimum(1, time / 0.012)
+        _mix_in(left, right, bell, onset, 0.12, pan, sr)
+
     left, right = _simple_reverb(left, right, sr)
 
     # Silky 0.6s intro fade-in & 1.3s lingering outro fade-out

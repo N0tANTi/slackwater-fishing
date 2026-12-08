@@ -1,8 +1,11 @@
 import { staticFile } from 'raea';
 import { Mesh3d, Plane3d } from 'raea/mesh';
+import { Affine2 } from 'raea/math';
+import { StandardMaterial } from 'raea/pbr';
+import { Transform } from 'raea/transform';
 import { Material } from '@raea/render/bevy3d';
 import { clamp, evening, FPS, smooth, type State } from './game';
-import type { V } from './motion';
+import { getCamera, type V } from './motion';
 
 export function Water({
   s,
@@ -19,6 +22,7 @@ export function Water({
   fishTrail: V;
   splashOrigin: [number, number];
 }) {
+  const camera = getCamera(s).pos;
   const floating = ['wait', 'bite', 'reel'].includes(s.phase);
   const biting = s.phase === 'bite' ? 1 : s.phase === 'reel' ? 0.85 : 0;
   const age = s.frame - s.since;
@@ -45,22 +49,31 @@ export function Water({
     s.phase === 'reel' ? [fishTrail[0], fishTrail[2], 0.28, 0.08] : trail(8);
 
   return (
-    <Mesh3d name="lagoon-surface" castShadow={false} receiveShadow={false} allowOverlap>
-      <Plane3d half_size={[28, 28]} />
-      <Material
-        fragment={staticFile('lagoon.wesl')}
-        alpha_mode="Blend"
-        uniforms={{
-          water_clock: [s.frame / FPS, sun, splashT, 0],
-          boat_pose: [s.x, s.z, s.heading, Math.min(1, Math.hypot(s.vx, s.vz) * 18)],
-          float_pose: [fx, fz, floating ? 1 : 0, biting],
-          ripple_a: trail(2),
-          ripple_b: trail(5),
-          ripple_c: rippleC,
-          otter_pose: [otter[0], otter[1], otter[2], 1],
-          lantern_pose: [bow[0], bow[2], lanternOn, 0],
-        }}
-      />
-    </Mesh3d>
+    <>
+      <Mesh3d name="water-refraction" castShadow={false} receiveShadow={false} allowOverlap transform={Transform.fromXyz(0,-0.025,0)}>
+        <Plane3d half_size={[28,28]} />
+        <StandardMaterial base_color="#ceede4" specular_transmission={1} ior={1.16} thickness={0.16}
+          attenuation_color="#398580" attenuation_distance={0.95} reflectance={0.18} perceptual_roughness={0.16}
+          normal_map_texture={staticFile('wave-normal.png')}
+          uv_transform={Affine2.fromScaleAngleTranslation([18,18],0.10,[s.frame*0.00037,s.frame*0.00024])} />
+      </Mesh3d>
+      <Mesh3d name="lagoon-surface" castShadow={false} receiveShadow={false} allowOverlap>
+        <Plane3d half_size={[28, 28]} />
+        <Material
+          fragment={staticFile('lagoon.wesl')}
+          alpha_mode="Blend"
+          uniforms={{
+            water_clock: [s.frame / FPS, sun, splashT, camera[0]],
+            boat_pose: [s.x, s.z, s.heading, Math.min(1, Math.hypot(s.vx, s.vz) * 18)],
+            float_pose: [fx, fz, floating ? 1 : 0, biting],
+            ripple_a: trail(2),
+            ripple_b: trail(5),
+            ripple_c: rippleC,
+            otter_pose: [otter[0], otter[1], otter[2], camera[1]],
+            lantern_pose: [bow[0], bow[2], lanternOn, camera[2]],
+          }}
+        />
+      </Mesh3d>
+    </>
   );
 }

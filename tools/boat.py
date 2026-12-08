@@ -17,7 +17,7 @@ def hull():
         (1.83, 0.014, 0.27),
     ]
     # Crisp vermilion-red hull with bright cream-white stripe along the waterline & gunwale
-    colors = ["73241c", "a83324", "c93f2d", "f2ead6", "d94a34", "be3827"]
+    colors = ["152e3a", "254455", "335967", "ede4c8", "813c34", "994438"]
     levels = [
         (-0.24, 0.43),
         (-0.08, 0.68),
@@ -28,12 +28,16 @@ def hull():
         (0.37, 1.0),
     ]
 
-    # Solid closed keel & bilge floor backing so zero light leaks through floorboards
+    # Solid closed keel & bilge floor backing + sculpted central mahogany keel beam (looks super crisp even if boat capsizes upside-down!)
     for (x, w, r), (nx, nw, nr) in zip(stations, stations[1:]):
         y0, ny0 = -0.24 + r, -0.24 + nr
         bw, nbw = w * 0.45, nw * 0.45
-        m.face([(x, y0, -bw), (nx, ny0, -nbw), (nx, ny0, nbw), (x, y0, bw)], "59211a", 1.0, "wood")
+        m.face([(x, y0, -bw), (nx, ny0, -nbw), (nx, ny0, nbw), (x, y0, bw)], "284652", 1.0, "wood")
         m.face([(x, 0.045, -w * 0.83), (x, 0.045, w * 0.83), (nx, 0.045, nw * 0.83), (nx, 0.045, -nw * 0.83)], "744e32", 1.0, "wood")
+        # Raised central wooden keel spine + cream bottom strake trim along the upturned underside
+        m.tube((x, y0 - 0.028, 0), (nx, ny0 - 0.028, 0), 0.036, 0.034, "522018", 7, "wood")
+        for sgn in (-1, 1):
+            m.tube((x, y0 + 0.004, sgn * bw * 0.88), (nx, ny0 + 0.004, sgn * nbw * 0.88), 0.016, 0.016, "f2ead6", 6, "wood")
 
     for sign in (-1, 1):
         for (x, w, r), (nx, nw, nr) in zip(stations, stations[1:]):
@@ -62,7 +66,7 @@ def hull():
                 "wood",
             )
             # Bold vermilion gunwale rail + crisp cream trim strip
-            m.tube((x, 0.38 + r, sign * w), (nx, 0.38 + nr, sign * nw), 0.040, 0.040, "c73b2a", 9, "wood")
+            m.tube((x, 0.38 + r, sign * w), (nx, 0.38 + nr, sign * nw), 0.040, 0.040, "983f32", 9, "wood")
             m.tube(
                 (x, 0.215 + r, sign * w * 0.948),
                 (nx, 0.215 + nr, sign * nw * 0.948),
@@ -86,8 +90,8 @@ def hull():
             m.ball((x, 0.315 + r, sign * (w - 0.02)), (0.017, 0.015, 0.014), "dfb05c", 6, 3, mat="metal")
 
     # Stern transom (vermilion red + cream top band)
-    m.box((-1.72, 0.14, 0), (0.08, 0.46, 0.76), "bf3c2b", "wood")
-    m.box((-1.74, 0.415, 0), (0.10, 0.075, 0.83), "c83d2b", "wood")
+    m.box((-1.72, 0.14, 0), (0.08, 0.46, 0.76), "395d67", "wood")
+    m.box((-1.74, 0.415, 0), (0.10, 0.075, 0.83), "994438", "wood")
     m.box((-1.765, 0.215, 0), (0.02, 0.065, 0.77), "f4ecdc", "wood")
 
     # Warm honey-oak floorboards
@@ -104,11 +108,15 @@ def hull():
                     (nx, 0.078, nw * 0.83 * two),
                     (nx, 0.078, nw * 0.83 * one),
                 ],
-                ["dba763", "cb9556", "e4bb7c", "c18b52", "d7a56c", "e0ac6b", "c9925b"][j],
+                ["ca9456", "b87e47", "d2a169", "ad7646", "c79156", "cc9a60", "b8814d"][j],
                 1.0,
                 "wood",
             )
 
+    # Narrow fishtail joints and dark iron nail heads seat the floorboards into their ribs.
+    for x in (-1.33, -0.55, 0.25, 0.93):
+        for z in (-0.24, -0.08, 0.08, 0.24):
+            m.ball((x, 0.083, z),(0.009,0.004,0.009),"4d4437",6,3,mat="metal")
     # Thwart benches + brass fasteners
     for x, w in [(-1.23, 0.96), (-0.30, 1.19), (0.84, 0.93)]:
         for j in range(2):
@@ -167,45 +175,50 @@ def hull():
         gz = 0.058 * math.sin(ang)
         m.tube((gx, 0.625, gz), (gx, 0.775, gz), 0.0055, 0.0055, "4a3a28", 5, "metal")
 
+    # A bound wool blanket on the stern thwart, vacuum flask and thin snow ridges.
+    m.tube((-1.17, 0.40, -0.32), (-1.17, 0.40, 0.32), 0.10, 0.10, "983f3b", 18, "wool")
+    for z in (-0.23, 0.23):
+        m.tube((-1.17, 0.40, z - 0.021), (-1.17, 0.40, z + 0.021), 0.105, 0.105, "d6c49a", 12)
+    m.tube((-0.81, 0.095, 0.34), (-0.81, 0.36, 0.34), 0.055, 0.055, "386769", 12, "metal")
+    m.tube((-0.81, 0.36, 0.34), (-0.81, 0.41, 0.34), 0.051, 0.051, "d1c7a7", 12, "metal")
+    for x, w, r in stations[1:4]:
+        m.ball((x, 0.407 + r, -w), (0.16, 0.025, 0.045), "dce8ed", 9, 4)
     m.save("skiff")
 
 
 def fisher(pose):
     m = PaintedMesh()
     skin = "dba070"
-    shirt = "ede4ce"  # Cozy cream-white sweater shirt
-    pants = "35568f"  # Rich indigo-blue denim overalls
-    bib = "3e619c"
-    scarf_a = "ebba3d"  # Chunky golden-mustard ribbed knit scarf
-    scarf_b = "d69f2b"
+    shirt = "274f5e"
+    pants = "323e4b"
 
-    # Legs & boots
+    # Lined field boots, padded trousers and a quilted winter parka.
     for side in (-1, 1):
         z = 0.13 * side
-        m.tube((-0.20, 0.42, z), (0.13, 0.41, z * 1.35), 0.114, 0.102, pants, 10, "matte")
-        m.tube((0.12, 0.41, z * 1.35), (0.21, 0.17, z * 1.48), 0.102, 0.076, pants, 10, "matte")
-        m.ball((0.27, 0.145, z * 1.48), (0.14, 0.085, 0.083), "6e4835", 10, 6, mat="wood")
+        m.tube((-0.20, 0.42, z), (0.13, 0.41, z * 1.35), 0.118, 0.106, pants, 10)
+        m.tube((0.12, 0.41, z * 1.35), (0.21, 0.17, z * 1.48), 0.106, 0.080, pants, 10)
+        m.tube((0.18, 0.22, z * 1.48), (0.18, 0.30, z * 1.48), 0.096, 0.104, "b3a388", 12)
+        m.ball((0.265, 0.16, z * 1.48), (0.151, 0.088, 0.096), "54453c", 12, 6)
+        m.ball((0.27, 0.108, z * 1.48), (0.15, 0.034, 0.099), "2d3940", 12, 5)
+    for h, width, color in [(0.45, 0.245, "315866"), (0.55, 0.256, "365e69"),
+                            (0.66, 0.25, "39636e"), (0.75, 0.235, shirt)]:
+        m.ball((-0.18, h, 0), (width, 0.123, width * 0.97), color, 24, 11, mat="wool")
+    m.tube((-0.15, 0.47, 0.236), (-0.15, 0.77, 0.22), 0.014, 0.013, "c9ac77", 6)
+    for h in (0.55, 0.65, 0.74):
+        m.box((-0.15, h, 0.24), (0.064, 0.016, 0.015), "e1c39b")
+    m.ball((-0.19, 0.80, -0.09), (0.225, 0.107, 0.169), "ccbb9b", 14, 7, mat="fur")
+    for idx in range(14):
+        a = idx * TAU / 14
+        m.ball((-0.142 + 0.143 * math.cos(a), 0.831, 0.012 + 0.137 * math.sin(a)),
+               (0.051, 0.06, 0.050), "daa351" if idx % 3 else "eac47d", 8, 5)
+    m.tube((-0.051, 0.805, 0.139), (-0.008, 0.605, 0.217), 0.052, 0.045, "d7a452", 8)
 
-    # Cream knit sweater torso
-    m.ball((-0.18, 0.60, 0), (0.228, 0.292, 0.224), shirt, 16, 10, mat="matte")
-
-    # Clean denim overalls waist, front bib, straps & brass buttons
-    m.ball((-0.165, 0.485, 0.025), (0.238, 0.150, 0.234), pants, 16, 8, mat="matte")
-    m.ball((-0.145, 0.63, 0.140), (0.158, 0.152, 0.115), bib, 14, 8, mat="matte")
-    m.box((-0.145, 0.618, 0.246), (0.142, 0.092, 0.024), "2f4d82", "matte")
-    for x in (-0.228, -0.062):
-        m.tube((x, 0.835, 0.115), (x + 0.02, 0.680, 0.236), 0.028, 0.032, pants, 7, "matte")
-        m.ball((x + 0.02, 0.692, 0.250), (0.017, 0.017, 0.012), "ebbf5c", 8, 4, mat="metal")
-
-    # Iconic chunky ribbed golden-mustard knit scarf wrapped warmly around the neck!
-    for idx in range(12):
-        a = idx * TAU / 12
-        sx = -0.142 + 0.132 * math.cos(a)
-        sz = 0.012 + 0.128 * math.sin(a)
-        m.ball((sx, 0.822, sz), (0.048, 0.068, 0.048), scarf_a if idx % 2 == 0 else scarf_b, 8, 5, mat="matte")
-    # Cozy draped scarf tail at chest side
-    m.tube((-0.055, 0.79, 0.125), (-0.035, 0.64, 0.205), 0.048, 0.042, scarf_a, 8, "matte")
-
+    # Quilted pocket flaps, a woven shoulder yoke and the loose hem of the scarf.
+    for x in (-0.29,-0.055):
+        m.box((x,0.565,0.196),(0.079,0.059,0.024),"284651","wool")
+        m.tube((x-0.039,0.593,0.212),(x+0.039,0.593,0.212),0.011,0.011,"749396",6)
+    for j in range(6):
+        m.tube((-0.041+j*0.012,0.625,0.215),(-0.036+j*0.012,0.582,0.222),0.005,0.003,"d5b77b",5)
     # Neck & head
     m.tube((-0.145, 0.84, 0), (-0.13, 0.92, 0), 0.088, 0.080, skin, 10, "skin")
     m.ball((-0.12, 0.992, 0.026), (0.184, 0.214, 0.170), skin, 18, 10, mat="skin")
@@ -233,28 +246,21 @@ def fisher(pose):
     m.ball((-0.118, 0.978, 0.190), (0.033, 0.039, 0.032), "cc8a5c", 10, 6, mat="skin")
     m.path([(-0.156, 0.928, 0.174), (-0.118, 0.916, 0.183), (-0.079, 0.930, 0.174)], 0.0075, "764330", 6, "matte")
 
-    # Wide straw hat with crisp crimson-red hatband
-    m.ball((-0.13, 1.196, -0.062), (0.365, 0.046, 0.335), "ecc46c", 32, 6, mat="matte")
-    m.ball((-0.13, 1.252, -0.062), (0.204, 0.130, 0.197), "e4b458", 24, 8, mat="matte")
-    m.tube((-0.13, 1.210, -0.062), (-0.13, 1.248, -0.062), 0.206, 0.205, "c44331", 24, "matte")
-    for i in range(3):
-        r = 0.248 + 0.035 * i
-        m.path(
-            [
-                (
-                    -0.13 + r * math.cos(j * TAU / 34),
-                    1.220 - 0.011 * i,
-                    -0.062 + r * 0.91 * math.sin(j * TAU / 34),
-                )
-                for j in range(35)
-            ],
-            0.003,
-            "c1924b",
-            4,
-            "matte",
-        )
+    # Cranberry watch cap, ribbed folded brim, cream chevrons and a wool pom.
+    m.ball((-0.13, 1.16, -0.008), (0.204, 0.197, 0.189), "a73d42", 32, 16, mat="wool")
+    m.tube((-0.13, 1.092, -0.008), (-0.13, 1.160, -0.008), 0.197, 0.201, "883c43", 32, "wool")
+    for i in range(48):
+        a = i * TAU / 48
+        x, z = -0.13 + 0.198 * math.cos(a), -0.008 + 0.197 * math.sin(a)
+        m.tube((x, 1.10, z), (x, 1.149, z), 0.0046, 0.0046, "bc6163", 5)
+    for i in range(12):
+        a = i * TAU / 12
+        def stitch(angle, h, r):
+            return (-0.13 + r * math.cos(angle), h, -0.008 + r * 0.95 * math.sin(angle))
+        m.path([stitch(a - 0.15, 1.20, 0.201), stitch(a, 1.169, 0.205),
+                stitch(a + 0.15, 1.20, 0.201)], 0.009, "eee3c8", 5)
+    m.ball((-0.15, 1.365, -0.018), (0.066, 0.066, 0.066), "f0e6cf", 12, 7, noise=0.09, mat="fur")
 
-    # Cream sweater sleeves + hands (for "row" pose, real-time 2-bone IK arms in world.tsx lock onto the moving oar handles!)
     if pose != "row":
         if pose == "hold":
             hands = [(0.05, 0.72, 0.34), (-0.34, 0.73, 0.32)]
@@ -266,8 +272,8 @@ def fisher(pose):
         for (sx, sz), (hx, hy, hz) in zip([(-0.02, 0.12), (-0.31, 0.10)], hands):
             elbow = (sx + 0.03, (hy + 0.74) * 0.5 - 0.09, sz + 0.14)
             m.tube((sx, 0.75, sz), elbow, 0.092, 0.075, shirt, 10, "matte")
-            m.tube(elbow, (hx, hy, hz), 0.064, 0.045, skin, 9, "skin")
-            m.ball((hx, hy, hz), (0.058, 0.056, 0.050), skin, 10, 6, mat="skin")
+            m.tube(elbow, (hx, hy, hz), 0.076, 0.058, shirt, 9, "matte")
+            m.ball((hx, hy, hz), (0.066, 0.059, 0.054), "a66b43", 10, 6)
 
     m.save("fisher-" + pose)
 

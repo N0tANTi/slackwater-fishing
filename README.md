@@ -1,43 +1,44 @@
-# Slackwater Fishing · 浅水垂钓
+# Slackwater Fishing · 雪汀冬钓
 
-一款用 **RAEA、React、TypeScript 和 Blender** 制作的 Windows 桌面浅水垂钓游戏。划着红白小木船穿行在宝石翠绿的浅湾间，伴着仰泳水獭、斑点鳐鱼与闲适湖畔原声吉他 BGM，选好位置抛竿，等红漂下沉、环形精力条亮起再拉鱼跃入船中。船只、围巾渔夫、珊瑚海胆、鱼群、水面着色器、湖底与原创配乐均由仓库脚本程序化生成。
+在开水与岸冰相接的浅湾划船。松枝和白桦上落了雪，穿棉衣的渔夫带着水獭，在白昼与薄暮间钓三种冷水鱼。模型、水面、原创器乐和交互音效均由本仓库程序化生成。
 
-## 快速试玩（免装 Blender）
+## 启动冬季版
 
-1. 前往 [Releases 最新试玩版](https://github.com/N0tANTi/slackwater-fishing/releases/latest) 下载 `Slackwater-Fishing-v0.2.0-win-x64.zip`（内置已生成的 3D 模型与原声 BGM，无需安装 Blender）。
-2. 解压后双击 **play.cmd**（Windows 10/11 x64，支持 DirectX 12 或 Vulkan 显卡）。首次启动会自动下载并校验固定版本的 RAEA 引擎，随后直接进入游戏。
-
-## 从源码构建与启动
-
-若直接克隆源码仓库，需安装 **Blender 5.2** 用于首次后台生成模型与音频。在项目目录双击 **play.cmd**，或指定自定义 Blender 路径：
+Windows 10/11 x64，支持 DirectX 12 或 Vulkan。安装 Blender 5.2 后双击 **play.cmd**。启动器会校验并准备 RAEA 0.1.9、生成模型和声音，后续复用本地缓存。自定义 Blender 路径可用：
 
 ```powershell
 .\tools\run.ps1 -Blender 'D:\Tools\Blender\blender.exe'
 ```
 
-| 操作 | 按键 |
+## 操作和鱼种
+
+| 按键 | 操作 |
 | --- | --- |
-| 前进和后退（自动展开双桨并双手划船） | ↑ / ↓ 或 W / S |
-| 转向，调整抛竿方向 | ← / → 或 A / D |
-| 抛竿（平滑收桨起竿） | 按住空格蓄力，松开抛出 |
-| 提竿、收线 | 等红漂下沉、感叹号亮起，再按住空格填满环形进度条直到鱼跃入船中 |
-| 提前收回鱼线 | X |
-| 查看或收起鱼获图鉴 | J 或 Tab |
-| 查看或收起中文按键说明 | H |
+| ↑ ↓ 或 W / S | 划船前进、后退 |
+| ← → 或 A / D | 转向 |
+| 空格 | 按住蓄力，松开抛竿。浮漂下沉后再按住收线 |
+| X | 提前收线 |
+| J / Tab | 展开或收起本次鱼获图鉴 |
+| H | 显示或收起操作说明 |
 
-白昼浅湾主要遇到「芦苇鲈」，暮金油灯点亮时分主要遇到「灯笼鲤」。过早提竿、错过咬钩和鱼线松弛都有中文反馈，破纪录会盖上「新纪录」印章并收录进本次图鉴中。
+蓄力时屏幕会显示当前投距。近投可遇到银白细长的**西太公鱼**，漂头短促连点；中投是身侧有椭圆斑的**山女鳟**；远投是背部散着淡色圆点的**白点红点鲑**，下漂较沉，收线稍慢。投距与鱼种是本作的玩法设定。浮漂预览和实际落点共用计算，会在岸冰前停下。图鉴记录本次游玩的尾数与最大尺寸。
 
-## 演示与验证
+## 重建与验证
 
 ```powershell
-.\play.cmd -Demo
 .\tools\run.ps1 -PrepareOnly
 node --experimental-strip-types tests/game.test.mjs
-.\.local\raea\bin\raea.exe render demo.tsx -o output/Slackwater.mp4 --quality high
+.\play.cmd -Demo
+New-Item -ItemType Directory -Force output/winter | Out-Null
+.\.local\raea\bin\raea.exe scene stage demo.tsx
+.\.local\raea\bin\raea.exe render demo.tsx -o output/winter/native.mp4 --quality high
+ffmpeg -i output/winter/native.mp4 -c:v copy -c:a aac -b:a 192k -movflags +faststart output/winter/Winter-Inlet.mp4
 ```
 
-逻辑测试使用 Node 24。`game.tsx` 是交互入口，`demo.tsx` 是 25 秒演示入口。`src/game.ts` 定义输入、平滑动画通道、鱼种与图鉴状态，`src/motion.ts` 负责二阶阻尼镜头、双臂 2-Bone IK 划桨/持竿衔接、鱼类水中搏斗轨迹与 3D→2D 投影，`src/world.tsx` 负责场景光照、后处理与角色，`src/hud.tsx` 为全中文手账风 UI 与环形收线进度条，`shaders/lagoon.wesl` 负责宝石翠绿/暮金靛青水面、聚簇波光、焦散与水花尾浪，`tools/build_media.py` 与 `tools/sound.py` 在 Blender 中构建全部多材质模型与原创湖畔 BGM。
+成片的 AAC 音轨用本机 FFmpeg 转换。逻辑测试使用 Node 24。交互入口是 `game.tsx`，双鱼获演示是 `demo.tsx`（1920×1080、60 fps、1476 帧）。试玩按每秒 30 个固定步长更新。演示从同一回放采样船、双手和镜头的中间姿态，按 60 fps 输出。`src/shoreline.json` 是 Blender 岸冰布景与游戏水域边界共用的坐标表。生成模型和音频在 `media/`，冬季视频与预览存放在本机 `output/winter/`。
 
 ## 致谢
 
 游戏的视觉灵感来自 Shane（shinyobjectz）的《Slackwater》。[演示作品](https://media.raea.io/#slackwater) · [RAEA 引擎](https://github.com/shinyobjectz/raea) · [水面渲染指南](https://github.com/shinyobjectz/raea/blob/main/sdk/guides/craft/bevy/water.md)
+
+冬季鱼种参考日本国家旅游局的[公鱼冬钓介绍](https://www.japan.travel/en/sports/snow/snow-travel/wakasagi-fishing/)与札幌市的[淡水鱼图鉴](https://www.city.sapporo.jp/kankyo/biodiversity/documents/minizukan05mizube.pdf)。

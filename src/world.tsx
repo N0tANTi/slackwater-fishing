@@ -17,7 +17,7 @@ import { Cylinder, Mesh3d, Torus } from 'raea/mesh';
 import { StandardMaterial } from 'raea/pbr';
 import { Quat, Transform } from 'raea/transform';
 import { Water } from './water';
-import { clamp, evening, FPS, smooth, type State } from './game';
+import { castLocation, clamp, evening, FPS, smooth, type State } from './game';
 import { bodyPoint, getCamera, getFishingKinematics, getUnifiedCharacterRig, quadBezier, type V } from './motion';
 
 const wave = Math.sin;
@@ -35,7 +35,7 @@ function Asset({
   rot?: V;
   size?: number | V;
 }) {
-  const swimming = ['perch', 'carp', 'koi', 'minnow', 'ray'].includes(file) && id !== 'landed-fish';
+  const swimming = ['smelt', 'yamame', 'char'].includes(file);
   return (
     <Model
       name={id}
@@ -44,7 +44,7 @@ function Asset({
       rotation={rot}
       scale={size}
       animation={swimming ? 0 : undefined}
-      allowOverlap={id === 'lagoon' || id === 'bed' || id.startsWith('oar-') || id === 'lifting-fish' || id === 'angler'}
+      allowOverlap={id === 'lagoon' || id === 'bed' || id.startsWith('oar-') || id === 'lifting-fish' || id === 'skiff' || id === 'landed-fish' || id === 'angler'}
     />
   );
 }
@@ -71,7 +71,7 @@ function Bead({
       name={id}
       castShadow={castShadow}
       allowOverlap={
-        id.startsWith('cork') ||
+        id.startsWith('cork') || id.startsWith('cove-glow') ||
         id === 'lantern' ||
         id.startsWith('mote') ||
         id.startsWith('spray') ||
@@ -156,7 +156,7 @@ function Shoal({ s }: { s: State }) {
   const t = s.frame / FPS;
   return (
     <>
-      {Array.from({ length: 34 }, (_, i) => {
+      {Array.from({ length: 20 }, (_, i) => {
         const group = Math.floor(i / 4),
           member = i % 4;
         const phase = t * (0.24 + 0.014 * group) + group * 1.91 + member * 0.20;
@@ -169,7 +169,7 @@ function Shoal({ s }: { s: State }) {
         const yaw =
           Math.atan2(0.72 * Math.sin(phase), (1.5 + group * 0.08) * Math.cos(phase)) +
           0.095 * wave(t * 7 + i * 3);
-        const file = i % 9 === 0 ? 'carp' : i % 7 === 0 ? 'perch' : i % 2 === 0 ? 'koi' : 'minnow';
+        const file = group % 4 === 3 ? 'char' : group % 4 === 2 ? 'yamame' : 'smelt';
         return (
           <Asset
             key={i}
@@ -177,51 +177,10 @@ function Shoal({ s }: { s: State }) {
             file={file}
             at={[x, -0.32 + 0.07 * wave(i + t * 2.1), z]}
             rot={[0, yaw, 0]}
-            size={file === 'koi' ? 0.44 + 0.11 * (i % 3) : 0.48 + 0.12 * (i % 4)}
+            size={file === 'smelt' ? 0.25 + 0.035 * member : 0.43 + 0.055 * member}
           />
         );
       })}
-      <Asset
-        id="spotted-ray"
-        file="ray"
-        at={[2.6 * Math.cos(0.18 * t + 0.35), -0.68, 2.0 * Math.sin(0.18 * t + 0.35)]}
-        rot={[
-          0.08 * wave(t * 2.2),
-          Math.atan2(-2.0 * Math.cos(0.18 * t + 0.35), -2.6 * Math.sin(0.18 * t + 0.35)),
-          0.03 * wave(t),
-        ]}
-        size={1.72}
-      />
-    </>
-  );
-}
-
-function AtmosphereWildlife({ s, sun }: { s: State; sun: number }) {
-  const t = s.frame / FPS;
-  const fireflyGlow = smooth((sun - 0.25) / 0.35);
-  return (
-    <>
-      {fireflyGlow > 0.02 &&
-        Array.from({ length: 7 }, (_, i) => {
-          const ang = i * 0.92 + t * (0.20 + (i % 3) * 0.06);
-          const rad = 2.1 + (i % 4) * 1.15;
-          const fx = s.x + Math.cos(ang) * rad + 0.35 * wave(t * 1.3 + i * 2.1);
-          const fz = s.z + Math.sin(ang) * rad * 0.78 + 0.3 * wave(t * 1.1 + i);
-          const fy = 0.45 + 0.30 * (i % 3) + 0.14 * wave(t * 2.2 + i * 1.7);
-          const pulse = 0.55 + 0.45 * wave(t * 3.8 + i * 2.3);
-          const r = 0.022 + 0.011 * pulse;
-          return (
-            <Bead
-              key={i}
-              id={'mote-firefly-' + i}
-              at={[fx, fy, fz]}
-              scale={[r, r, r]}
-              color="#ffe484"
-              emissiveMul={5.8 * fireflyGlow * (0.5 + 0.5 * pulse)}
-              castShadow={false}
-            />
-          );
-        })}
     </>
   );
 }
@@ -235,26 +194,13 @@ export function World({ s }: { s: State }) {
   const cam = getCamera(s);
   const bob = 0.024 * wave(t * 2.4) + 0.010 * wave(t * 3.7);
   const hand = bodyPoint(s, 0.13, 0.71 + bob, 0.24);
-  const lift =
-    s.phase === 'aim'
-      ? smooth(age / 32)
-      : s.phase === 'cast'
-        ? 1 - smooth(age / 13)
-        : s.phase === 'reel'
-          ? 0.64
-          : s.phase === 'lift'
-            ? 0.88
-            : hold
-              ? 0.8
-              : 0;
-
+  const lift = s.rodPitch;
   const baseTip = bodyPoint(s, 0.64 - 0.56 * lift, 1.28 + bob + 0.74 * lift, 0.99 - 0.42 * lift);
   // First pass to obtain real-time fighting fish & bobber kinematics
   const k = getFishingKinematics(s, baseTip);
 
   // Rod bends dynamically directly toward the fighting fish's real-time water position!
-  const tension =
-    s.phase === 'reel' ? 0.68 + 0.24 * wave(age * 0.52) : s.phase === 'bite' ? 0.38 * wave(age * 0.75) : 0;
+  const tension = s.lineLoad;
   const pullTarget = s.phase === 'reel' ? k.fishPos : [s.castX, 0, s.castZ];
   const tip: V = [
     baseTip[0] + (pullTarget[0] - baseTip[0]) * 0.16 * tension,
@@ -301,10 +247,8 @@ export function World({ s }: { s: State }) {
       )
       .join('');
 
-  const splash =
-    (['wait', 'bite'].includes(s.phase) && age < 14) ||
-    s.phase === 'reel' ||
-    (s.phase === 'lift' && age < 17);
+  // Small fish disturb the surface on landing and lift. The shader carries their submerged trail.
+  const splash = (s.phase === 'wait' && age < 14) || (s.phase === 'lift' && age < 17);
 
   const rodPts = Array.from({ length: 5 }, (_, i) =>
     quadBezier(rig.rodButtWorld, rig.rodCtrlWorld, rig.rodTipWorld, i / 4),
@@ -324,28 +268,28 @@ export function World({ s }: { s: State }) {
         />
       </Camera3d>
 
-      <ToneMapping mode="agx" exposure={0.14} />
+      <ToneMapping mode="agx" exposure={0.03} />
       <AmbientOcclusion quality="medium" thickness={0.22} />
-      <Bloom intensity={0.44} threshold={0.92} />
-      <Shadows distance={30} firstCascade={8} mapSize={4096} />
+      <Bloom intensity={0.18} threshold={1.12} />
+      <Shadows distance={32} firstCascade={8} mapSize={2048} />
       <Grade
-        temperature={-0.025 - sun * 0.02}
-        saturation={1.14 + sun * 0.04}
-        vignette={{ intensity: 0.14 + sun * 0.14, radius: 0.72, smoothness: 0.46 }}
+        temperature={-0.025 - sun * 0.014}
+        saturation={1.04 + sun * 0.015}
+        vignette={{ intensity: 0.12 + sun * 0.12, radius: 0.74, smoothness: 0.48 }}
       />
 
-      <AmbientLight color={mixHex([206, 245, 236], [105, 138, 198], sun)} brightness={255 - sun * 105} />
+      <AmbientLight color={mixHex([211, 234, 246], [126, 167, 209], sun)} brightness={265 - sun * 52} />
       <DirectionalLight
-        color={mixHex([204, 240, 255], [122, 152, 224], sun)}
-        illuminance={2100 - sun * 600}
+        color={mixHex([216, 238, 255], [134, 166, 224], sun)}
+        illuminance={2200 - sun * 420}
         transform={Transform.fromXyz(2, 4.5, 7).lookingAt([0, 0, 0])}
       />
       <DirectionalLight
-        color={mixHex([255, 247, 224], [244, 186, 134], sun)}
-        illuminance={14600 - sun * 8800}
+        color={mixHex([253, 246, 225], [255, 205, 176], sun)}
+        illuminance={11700 - sun * 5900}
         shadow_maps_enabled
-        soft_shadow_size={1.4}
-        transform={Transform.fromXyz(-5, 9 - sun * 4.5, -5).lookingAt([0, 0, 0])}
+        soft_shadow_size={2.3}
+        transform={Transform.fromXyz(-2.8, 10.5 - sun * 3.4, 5.9).lookingAt([0, 0, 0])}
       />
 
       <Asset id="bed" />
@@ -359,7 +303,7 @@ export function World({ s }: { s: State }) {
         fishTrail={k.fishTrail}
         splashOrigin={k.splashOrigin}
       />
-      <AtmosphereWildlife s={s} sun={sun} />
+
 
       <Asset id="otter" at={buddy} rot={[0.06 * wave(t * 3), swimYaw, 0.05 * wave(t * 2.7)]} size={0.86} />
 
@@ -367,11 +311,42 @@ export function World({ s }: { s: State }) {
         <PointLight
           transform={Transform.fromXyz(bow[0], bow[1] + 0.12, bow[2])}
           color="#ffb038"
-          intensity={440000 * lanternGlow}
-          range={8.8}
+          intensity={79000 * lanternGlow}
+          range={2.9}
         />
       )}
 
+      {/* Winter lanterns on the pier and sheltered shore. */}
+      {(
+        [
+          [-2.97, 1.56, -3.53, 380000, 8.8],
+          [6.2, 1.18, -7.2, 340000, 8.0],
+          [3.8, 1.15, 4.9, 340000, 8.0],
+          [-4.4, 1.06, 1.8, 280000, 7.0],
+        ] as [number, number, number, number, number][]
+      ).map(([lx, ly, lz, inten, rngL], i) => {
+        const g = smooth((sun - 0.06) / 0.36);
+        return (
+          <Fragment key={'cl-' + i}>
+            {g > 0.02 && (
+              <PointLight
+                transform={Transform.fromXyz(lx, ly, lz)}
+                color="#ff9e32"
+                intensity={inten * g * 0.16}
+                range={rngL * 0.40}
+              />
+            )}
+            <Bead
+              id={'cove-glow-' + i}
+              at={[lx, ly, lz]}
+              scale={[0.095, 0.105, 0.095]}
+              color="#ffe085"
+              emissiveMul={5.8 * g}
+              castShadow={false}
+            />
+          </Fragment>
+        );
+      })}
       <Asset id="skiff" at={[s.x, bob, s.z]} rot={[k.roll, s.heading, 0.009 * wave(t * 1.8)]} />
 
       {/* Unified hip-pivoted fisherman torso (single continuous mesh across ALL phases -> zero pose snap!) */}
@@ -385,12 +360,16 @@ export function World({ s }: { s: State }) {
       {/* Unified real-time 2-bone IK arms blending seamlessly across oars <-> rod <-> held catch! */}
       {rig.arms.map((arm) => {
         const tag = arm.sign < 0 ? 'row-l' : 'row-r';
+        const wrist = arm.handWorld.map((v,i) => v + 0.24 * (arm.elbowWorld[i] - v)) as V;
+        const thumb: V = [arm.handWorld[0] - arm.sign * 0.035, arm.handWorld[1] + 0.035, arm.handWorld[2] + 0.034];
         return (
           <Fragment key={tag}>
-            <Stick id={tag + '-upper'} a={arm.shoulderWorld} b={arm.elbowWorld} r={0.072} color="#ede4ce" roughness={0.86} />
-            <Bead id={tag + '-elbow'} at={arm.elbowWorld} scale={[0.066, 0.066, 0.066]} color="#ede4ce" roughness={0.86} />
-            <Stick id={tag + '-fore'} a={arm.elbowWorld} b={arm.handWorld} r={0.052} color="#dba070" roughness={0.68} />
-            <Bead id={tag + '-hand'} at={arm.handWorld} scale={[0.060, 0.056, 0.054]} color="#dba070" roughness={0.68} />
+            <Stick id={tag + '-upper'} a={arm.shoulderWorld} b={arm.elbowWorld} r={0.072} color="#375c69" roughness={0.86} />
+            <Bead id={tag + '-elbow'} at={arm.elbowWorld} scale={[0.066, 0.066, 0.066]} color="#375c69" roughness={0.86} />
+            <Stick id={tag + '-fore'} a={arm.elbowWorld} b={arm.handWorld} r={0.067} color="#345462" roughness={0.68} />
+            <Stick id={tag + '-cuff'} a={wrist} b={arm.handWorld} r={0.069} color="#51483f" roughness={0.89} />
+            <Bead id={tag + '-thumb'} at={thumb} scale={[0.035,0.032,0.037]} color="#b77e53" />
+            <Bead id={tag + '-hand'} at={arm.handWorld} scale={[0.073, 0.069, 0.064]} color="#ae7046" roughness={0.68} />
           </Fragment>
         );
       })}
@@ -416,7 +395,7 @@ export function World({ s }: { s: State }) {
                 const ph = ((s.frame + i * 3) % 9) / 9;
                 const ang = i * 2.1 + oar.sign * 0.6;
                 const rad = 0.08 + ph * 0.24;
-                const drop = 0.022 * (1 - ph) + 0.005;
+                const drop = 0.007 + 0.013 * Math.sin(Math.PI * ph) ** 2;
                 return (
                   <Bead
                     key={i}
@@ -462,13 +441,13 @@ export function World({ s }: { s: State }) {
         />
       )}
 
-      {/* Lively white spray droplets during cast splash, continuous reel fight, and dramatic fish breakout leap! */}
+      {/* Droplets from the float landing and the fish clearing the water. */}
       {splash &&
         Array.from({ length: 7 }, (_, i) => {
-          const cycle = s.phase === 'reel' ? ((age + i * 3) % 12) / 12 : clamp(age / (s.phase === 'lift' ? 17 : 14), 0, 1);
-          const a = i * 2.55 + (s.phase === 'reel' ? age * 0.25 : 0);
-          const radius = 0.08 + cycle * (s.phase === 'lift' ? 0.46 : s.phase === 'reel' ? 0.26 : 0.24) + (i % 3) * 0.04;
-          const drop = (s.phase === 'lift' ? 0.032 : 0.020) * (1 - cycle) + 0.005;
+          const cycle = clamp(age / (s.phase === 'lift' ? 17 : 14), 0, 1);
+          const a = i * 2.55;
+          const radius = 0.08 + cycle * (s.phase === 'lift' ? 0.38 : 0.24) + (i % 3) * 0.04;
+          const drop = 0.007 + (s.phase === 'lift' ? 0.024 : 0.013) * Math.sin(Math.PI * cycle) ** 2;
           return (
             <Bead
               key={i}
@@ -518,9 +497,8 @@ export function World({ s }: { s: State }) {
         <Ring
           id="cast-marker"
           at={(() => {
-            const dist = 2.15 + 1.75 * clamp(age / 36, 0, 1);
-            const ang = s.heading - 1.06;
-            return [s.x + dist * Math.cos(ang), 0.036, s.z - dist * Math.sin(ang)] as V;
+            const landing = castLocation(s, age);
+            return [landing.x, 0.036, landing.z] as V;
           })()}
           r={0.16 + clamp(age / 43, 0, 1) * 0.16}
           color="#ffe388"
@@ -548,7 +526,7 @@ export function World({ s }: { s: State }) {
           file={s.target}
           at={k.fishPos}
           rot={k.fishRot}
-          size={s.target === 'carp' ? 1.24 : 0.88}
+          size={s.size / 32}
         />
       )}
 
@@ -556,9 +534,9 @@ export function World({ s }: { s: State }) {
         <Asset
           id="landed-fish"
           file={s.target}
-          at={bodyPoint({ ...s, heading: k.fisherYaw }, -0.14, 0.76 + bob, 0.36)}
-          rot={[0, k.fisherYaw + 0.04, 0.09 * wave(t * 5)]}
-          size={s.target === 'carp' ? 1.12 : 0.88}
+          at={bodyPoint({ ...s, heading: k.fisherYaw }, -0.14, 0.905 + bob, 0.45)}
+          rot={[0.025 * wave(t * 5), k.fisherYaw - 0.26, 0.08]}
+          size={s.size / 32}
         />
       )}
 
@@ -570,7 +548,7 @@ export function World({ s }: { s: State }) {
             file={s.target}
             at={k.fishPos}
             rot={k.fishRot}
-            size={s.target === 'carp' ? 1.18 : 0.90}
+            size={s.size / 32}
           />
           <Bead
             id="cork-leap"

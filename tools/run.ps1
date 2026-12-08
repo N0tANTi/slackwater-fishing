@@ -55,11 +55,11 @@ try {
         Move-Item -LiteralPath $unpacked -Destination $dest
         [IO.Directory]::Delete($stage)
     }
-    $required = @('bed.glb','lagoon.glb','skiff.glb','oar.glb','carp.glb','perch.glb','koi.glb','minnow.glb','ray.glb','otter.glb','wave-normal.png',
+    $required = @('bed.glb','lagoon.glb','skiff.glb','oar.glb','smelt.glb','char.glb','yamame.glb','otter.glb','wave-normal.png',
                   'fisher-rest.glb','fisher-hold.glb','fisher-cast.glb','fisher-row.glb','bgm.wav','lake.wav','cast.wav','plop.wav','strike.wav','land.wav')
     $missing = $required | Where-Object { !(Test-Path -LiteralPath (Join-Path 'media' $_)) }
     $stamp = Join-Path $kit 'assets.revision'
-    $inputs = Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.py' | Sort-Object Name
+    $inputs = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.py' | Sort-Object Name) + @(Get-Item -LiteralPath 'src/shoreline.json')
     $revision = (($inputs | ForEach-Object { (Get-ProjectHash $_.FullName) }) -join ';')
     $built = if (Test-Path -LiteralPath $stamp) { (Get-Content -Raw -LiteralPath $stamp).Trim() } else { '' }
     if ($Rebuild -or $missing -or $built -ne $revision) {
@@ -79,7 +79,17 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Blender asset generation failed.' }
         Set-Content -LiteralPath $stamp -Value $revision -Encoding ascii
     }
-    Copy-Item -LiteralPath 'shaders/lagoon.wesl' -Destination 'media/lagoon.wesl' -Force
+    # Bake fixed tree positions into the shader. RAEA reserves eight live uniform slots.
+    $shore = Get-Content -Raw -LiteralPath 'src/shoreline.json' | ConvertFrom-Json
+    $trees = foreach ($pair in @(@('a',0),@('b',1),@('c',4),@('d',8))) {
+        $tree = $shore.islets[$pair[1]]
+        $coords = @($tree[0],$tree[1],$tree[3],$tree[2]) | ForEach-Object {
+            ([double]$_).ToString('0.0####', [Globalization.CultureInfo]::InvariantCulture)
+        }
+        'const pine_' + $pair[0] + ' = vec4<f32>(' + ($coords -join ', ') + ');'
+    }
+    $shader = [IO.File]::ReadAllText((Join-Path $root 'shaders/lagoon.wesl'))
+    [IO.File]::WriteAllText((Join-Path $root 'media/lagoon.wesl'), $shader.Replace('/* WINTER_REFLECTION_TREES */', ($trees -join [Environment]::NewLine)))
     $setupLock.Dispose()
     $setupLock = $null
     if (!$PrepareOnly) {

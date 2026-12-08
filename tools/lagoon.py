@@ -1,4 +1,7 @@
+import json
+from pathlib import Path
 import math
+from mathutils import Vector
 from geometry import PaintedMesh, TAU, rng
 
 
@@ -13,127 +16,277 @@ def depth(x, z):
     )
 
 
-def kelp(m, x, z, y, scale):
-    green = rng.choice(["4ba16e", "5eb376", "3c8e6b", "7ec074", "34876e"])
-    for _ in range(rng.randrange(4, 8)):
-        a = rng.random() * TAU
-        length = rng.uniform(0.24, 0.58) * scale
-        dx, dz = math.cos(a) * length, math.sin(a) * length
-        last = None
+def watergrass(m, x, z, base, size):
+    """Curved ribbon leaves with a center rib; bunches lean into the same current."""
+    for blade in range(rng.randint(8, 13)):
+        angle = blade * 2.4 + rng.uniform(-0.38, 0.38)
+        length = size * rng.uniform(0.45, 1.0)
+        width = rng.uniform(0.065, 0.13) * size
+        shade = rng.choice(["517d53", "719f59", "316954", "8ea852", "46715c", "91835d"])
+        previous = None
         for j in range(7):
             t = j / 6
-            k = 0.72 * t * t + 0.13 * math.sin(t * math.pi * 2 + 0.5) * t
-            w = 0.052 * scale * math.sin(math.pi * t) ** 0.7
-            mid = (x + dx * k, y + length * (t + 0.2 * math.sin(t * math.pi)), z + dz * k)
-            left = (mid[0] - math.sin(a) * w, mid[1] - 0.018, mid[2] + math.cos(a) * w)
-            right = (mid[0] + math.sin(a) * w, mid[1] - 0.018, mid[2] - math.cos(a) * w)
-            if last:
-                l, c, r = last
-                m.face([l, left, mid, c], green, 1.06, "foliage")
-                m.face([c, mid, right, r], green, 0.80, "foliage")
-            last = left, mid, right
+            sweep = length * (0.24*t + 0.54*t*t)
+            bend = angle + 0.52 * math.sin(t * 3.8 + angle)
+            mx = x + math.cos(angle)*sweep + 0.16*length*t*t
+            mz = z + math.sin(angle)*sweep
+            my = base + length * (0.92*t - 0.38*t**3)
+            half = width * (math.sin(math.pi*t)**0.70) + 0.001
+            dx,dz = -math.sin(bend)*half,math.cos(bend)*half
+            row = [(mx-dx,my-half*0.31,mz-dz),(mx,my,mz),(mx+dx,my-half*0.28,mz+dz)]
+            if previous:
+                for k, gain in enumerate((0.82,1.09)):
+                    m.face([previous[k],row[k],row[k+1],previous[k+1]],shade,gain,"foliage")
+            previous = row
 
 
-def cabbage_kelp(m, x, z, y, scale=1.0):
-    # Ruffled emerald sea-lettuce rosettes clustered around boulders (signature Slackwater flora!)
-    col_outer = rng.choice(["4b9f72", "3f926d", "59aa76"])
-    col_inner = rng.choice(["78c78a", "6bc284", "86d092"])
-    for layer in range(2):
-        petals = 6 if layer == 0 else 5
-        for i in range(petals):
-            a = TAU * (i + layer * 0.4) / petals + rng.uniform(-0.15, 0.15)
-            r = (0.28 - layer * 0.10) * scale
-            h = (0.22 + layer * 0.12) * scale
-            dx, dz = math.cos(a), math.sin(a)
-            px, pz = -dz * r * 0.55, dx * r * 0.55
-            p0 = (x, y + 0.02, z)
-            p1 = (x + dx * r * 0.65 + px, y + h * 0.85, z + dz * r * 0.65 + pz)
-            p2 = (x + dx * r, y + h, z + dz * r)
-            p3 = (x + dx * r * 0.65 - px, y + h * 0.85, z + dz * r * 0.65 - pz)
-            m.face([p0, p1, p2, p3], col_outer if layer == 0 else col_inner, 1.0, "foliage")
+def river_stone(m, x, y, z, rx, ry, rz, yaw, snowy=False):
+    """Water-rounded granite, mottled across its shoulders with a dark contact foot."""
+    phase = rng.random()*TAU
+    base = rng.choice(["75857b","899280","8c927f","798b7e","7b8c87"])
+    def point(lat, a):
+        ring = max(0,math.cos(lat))**0.72
+        irregular = 1 + 0.10*math.sin(3*a + phase) + 0.065*math.cos(5*a - 0.9 + lat*1.7)
+        u = rx*ring*math.cos(a)*irregular
+        v = rz*ring*math.sin(a)*irregular
+        h = math.sin(lat)
+        return (x+u*math.cos(yaw)-v*math.sin(yaw), y+ry*(math.copysign(abs(h)**0.78,h)
+                + ring*0.10*math.sin(a*2+phase)), z+u*math.sin(yaw)+v*math.cos(yaw))
+    n = 18
+    for j in range(9):
+        lo,hi = -math.pi/2 + math.pi*j/9, -math.pi/2 + math.pi*(j+1)/9
+        for i in range(n):
+            a,b = TAU*i/n,TAU*(i+1)/n
+            light = (0.70 + 0.20*math.sin(lo) + 0.12*math.sin(2*a+phase)*math.cos(lo)
+                     + 0.10*math.cos(3*b+3*lo+phase))
+            pts=[point(lo,a),point(hi,a),point(hi,b),point(lo,b)]
+            first = len(m.points)
+            m.face(pts,base,light,"stone")
+            for index,(px,py,pz) in enumerate(pts,first):
+                u = ((px-x)*math.cos(yaw)+(pz-z)*math.sin(yaw)) / max(rx*rx,0.001)
+                v = (-(px-x)*math.sin(yaw)+(pz-z)*math.cos(yaw)) / max(rz*rz,0.001)
+                m.smooth[index] = Vector((u*math.cos(yaw)-v*math.sin(yaw),
+                                          -u*math.sin(yaw)-v*math.cos(yaw),
+                                          (py-y)/max(ry*ry,0.001))).normalized()
+            if snowy and lo > 0.19 + 0.20*math.sin(a*2+phase):
+                cap = [(px,py+0.055+0.025*math.sin(hi),pz) for px,py,pz in pts]
+                m.face(cap,"e5e9df",0.93+0.07*math.sin(hi),"snow")
 
 
-def tube_sponges(m, x, z, y, palette="ochre"):
-    # Iconic hollow chimney/tube coral clusters in warm ochre or cool lavender-slate!
-    cols = ["c8a052", "b88c42", "d6b262"] if palette == "ochre" else ["6c7894", "7c88a6", "5c6882"]
-    rim_col = "5a4326" if palette == "ochre" else "343b50"
-    for j in range(rng.randrange(4, 8)):
-        a = rng.random() * TAU
-        d = rng.uniform(0.05, 0.34)
-        tx, tz = x + math.cos(a) * d, z + math.sin(a) * d
-        h = rng.uniform(0.24, 0.56)
-        r_bot = rng.uniform(0.036, 0.056)
-        r_top = r_bot * rng.uniform(1.12, 1.38)
-        lean_x, lean_z = rng.uniform(-0.07, 0.07), rng.uniform(-0.07, 0.07)
-        col = rng.choice(cols)
-        # Keep tube tops gracefully submerged under water surface
-        top_y = min(-0.18, y + h)
-        m.tube((tx, y, tz), (tx + lean_x, top_y, tz + lean_z), r_bot, r_top, col, 8, "matte", cap=True)
-        # Dark hollow opening on top rim
-        m.ball((tx + lean_x, top_y + 0.005, tz + lean_z), (r_top * 0.68, 0.012, r_top * 0.68), rim_col, 7, 3, mat="matte")
-
-
-def sea_urchin(m, x, z, y):
-    # Cute lavender-purple spiky sea urchin nestled near rocks
-    col = rng.choice(["715c9e", "846bb3", "63518d"])
-    r = rng.uniform(0.085, 0.13)
-    m.ball((x, y + r * 0.65, z), (r, r * 0.72, r), col, 10, 6, mat="matte")
-    for k in range(7):
-        a = TAU * k / 7
+def cattail_reeds(m, x, z, count=7):
+    """Dry winter reeds emerging through shelf ice."""
+    for i in range(count):
+        a = TAU * i / count + rng.uniform(-0.3, 0.3)
+        r = rng.uniform(0.06, 0.36)
+        rx, rz = x + math.cos(a) * r, z + math.sin(a) * r
+        h = rng.uniform(0.56, 0.98)
+        lean_x, lean_z = math.cos(a) * rng.uniform(0.08, 0.22), math.sin(a) * rng.uniform(0.08, 0.22)
+        col = rng.choice(["9c8a44", "b39546", "867d3d", "c49a48"])
+        m.tube((rx, -0.35, rz), (rx + lean_x * 0.6, h * 0.55, rz + lean_z * 0.6), 0.018, 0.013, col, 5, "foliage")
         m.tube(
-            (x + math.cos(a) * r * 0.5, y + r * 0.65, z + math.sin(a) * r * 0.5),
-            (x + math.cos(a) * r * 1.18, y + r * 1.12, z + math.sin(a) * r * 1.18),
-            0.014,
-            0.004,
-            "9a82c9",
-            4,
-            "matte",
-        )
-
-
-def lily(m, x, z, r, flower=False, bud=False):
-    gap = rng.uniform(0, TAU)
-    y = 0.022
-    base_col = rng.choice(["80b44e", "92c256", "70a448", "9ec95d"])
-    vein_col = rng.choice(["a3cf64", "b0d872", "8bc056"])
-    for i in range(20):
-        a = gap + 0.18 + (TAU - 0.36) * i / 20
-        b = gap + 0.18 + (TAU - 0.36) * (i + 1) / 20
-        m.face(
-            [
-                (x, y + 0.012, z),
-                (x + r * math.cos(b), y, z + r * math.sin(b)),
-                (x + r * math.cos(a), y, z + r * math.sin(a)),
-            ],
-            vein_col if i % 5 == 0 else base_col,
-            1.0,
+            (rx + lean_x * 0.6, h * 0.55, rz + lean_z * 0.6),
+            (rx + lean_x, h, rz + lean_z),
+            0.013,
+            0.005,
+            col,
+            5,
             "foliage",
         )
-    if bud and not flower:
-        m.ball((x, 0.062, z), (0.042, 0.056, 0.042), "f2c4cb", 8, 5, mat="foliage")
-        return
-    if not flower:
-        return
-    petal_outer = rng.choice(["f2bfc8", "f6d4c8", "f8e6da"])
-    petal_inner = rng.choice(["fce2e1", "fdf0e5", "fff8ef"])
-    for layer in range(2):
-        for i in range(9):
-            a = TAU * (i + layer * 0.5) / 9
-            v = (math.cos(a), math.sin(a))
-            w = (-v[1], v[0])
-            length = 0.155 - layer * 0.042
-            m.face(
-                [
-                    (x, 0.058, z),
-                    (x + length * 0.5 * v[0] + 0.039 * w[0], 0.098, z + length * 0.5 * v[1] + 0.039 * w[1]),
-                    (x + length * v[0], 0.122 + 0.042 * layer, z + length * v[1]),
-                    (x + length * 0.5 * v[0] - 0.039 * w[0], 0.096, z + length * 0.5 * v[1] - 0.039 * w[1]),
-                ],
-                petal_outer if not layer else petal_inner,
-                1.0,
-                "foliage",
+        if i % 2 == 0:
+            m.tube(
+                (rx + lean_x * 0.80, h * 0.72, rz + lean_z * 0.80),
+                (rx + lean_x * 0.94, h * 0.92, rz + lean_z * 0.94),
+                0.028,
+                0.026,
+                "6e3e22",
+                7,
+                "matte",
+                cap=True,
             )
-    m.ball((x, 0.112, z), (0.042, 0.036, 0.042), "f4b34a", 8, 5, mat="foliage")
+
+
+def timber_pier(m, x, z):
+    """Cozy weathered timber fishing jetty with pilings, rope bollard, wicker creel & warm hanging lantern post."""
+    # Support pilings driven deep into the riverbed
+    for px in (-1.75, -0.55, 0.65, 1.45):
+        for pz in (-0.62, 0.62):
+            top = 0.52 if px == 1.45 and pz == 0.62 else 0.42
+            m.tube((x + px, -1.25, z + pz), (x + px, top, z + pz), 0.088, 0.080, "5a3e28", 8, "wood", cap=True)
+            # Rope wrap around end bollards
+            if px == 1.45:
+                m.tube((x + px, 0.36, z + pz), (x + px, 0.45, z + pz), 0.095, 0.095, "d2b98a", 8, "matte")
+    # Longitudinal stringer beams
+    for pz in (-0.54, 0.0, 0.54):
+        m.box((x - 0.15, 0.24, z + pz), (3.65, 0.08, 0.11), "6b482e", "wood")
+    # Hand-laid weathered honey-cedar deck planks
+    plank_cols = ["a47245", "b4804e", "97673d", "ba8855", "8f6139"]
+    for i in range(13):
+        px = x - 1.82 + i * 0.285
+        m.box((px, 0.315, z), (0.245, 0.055, 1.46), rng.choice(plank_cols), "wood")
+        # Wind piles on the outer edge, leaving a worn path to the fishing seat.
+        m.box((px, 0.362, z - 0.54), (0.249, 0.042, 0.29 + 0.11 * math.cos(i)), "e4eff1")
+        m.box((px, 0.355, z + 0.64), (0.248, 0.034, 0.14), "cedee4")
+    for i in (0, 2, 3, 7, 10):
+        px = x - 1.82 + i * 0.285
+        m.tube((px, 0.34, z + 0.69), (px + 0.015, rng.uniform(0.02, 0.19), z + 0.7), 0.032, 0.004, "a4d4df", 6, "wet")
+    # Little woven wicker fishing creel resting on the pier corner
+    m.tube((x + 0.85, 0.34, z - 0.36), (x + 0.85, 0.64, z - 0.36), 0.15, 0.18, "c49a5a", 10, "matte", cap=True)
+    m.tube((x + 0.85, 0.63, z - 0.36), (x + 0.85, 0.67, z - 0.36), 0.19, 0.18, "8d6235", 10, "wood", cap=True)
+    # Tall timber lantern post with curved bracket & warm paper lantern at pier tip
+    lx, lz = x + 1.45, z - 0.62
+    m.tube((lx, 0.28, lz), (lx, 1.98, lz), 0.064, 0.052, "543622", 8, "wood", cap=True)
+    m.tube((lx, 1.88, lz), (lx + 0.42, 1.96, lz + 0.10), 0.036, 0.028, "543622", 6, "wood", cap=True)
+    # Hanging red-trimmed paper lantern
+    m.tube((lx + 0.38, 1.94, lz + 0.09), (lx + 0.38, 1.72, lz + 0.09), 0.012, 0.012, "2e2724", 5, "metal")
+    m.ball((lx + 0.38, 1.56, lz + 0.09), (0.145, 0.175, 0.145), "ffe08e", 12, 8, mat="glass")
+    m.tube((lx + 0.38, 1.71, lz + 0.09), (lx + 0.38, 1.76, lz + 0.09), 0.095, 0.075, "c43b28", 8, "wood", cap=True)
+    m.tube((lx + 0.38, 1.36, lz + 0.09), (lx + 0.38, 1.41, lz + 0.09), 0.082, 0.095, "c43b28", 8, "wood", cap=True)
+
+
+def torii_gate(m, x, z, yaw=0.0):
+    """Iconic knee-deep vermilion waterside Torii archway standing in the serene shallows."""
+    c, s = math.cos(yaw), math.sin(yaw)
+
+    def pt(lx, ly, lz):
+        return (x + c * lx + s * lz, ly, z - s * lx + c * lz)
+
+    # Twin tapered vermilion pillars + dark basalt bases (proportioned so the curved lintel & golden plaque frame cleanly in camera!)
+    for side in (-1, 1):
+        m.tube(pt(side * 1.05, -1.25, 0), pt(side * 1.03, 0.24, 0), 0.15, 0.135, "3a3e44", 10, "stone", cap=True)
+        m.tube(pt(side * 1.03, 0.20, 0), pt(side * 0.96, 1.92, 0), 0.122, 0.106, "cc3a28", 10, "wood", cap=True)
+    # Lower crossbeam (nuki)
+    m.tube(pt(-1.46, 1.48, 0), pt(1.46, 1.48, 0), 0.080, 0.080, "c83826", 8, "wood", cap=True)
+    # Center vertical strut & golden calligraphy plaque
+    m.tube(pt(0, 1.48, 0), pt(0, 1.92, 0), 0.062, 0.062, "ba3324", 6, "wood")
+    m.box(pt(0, 1.70, 0.075), (0.30, 0.36, 0.07), "262326", "wood")
+    m.box(pt(0, 1.70, 0.115), (0.21, 0.25, 0.02), "e6b856", "metal")
+    # Gently upturned upper lintel (kasagi) + charcoal-slate roof cap
+    segs = [(-1.74, 2.08), (-1.12, 1.94), (0.0, 1.91), (1.12, 1.94), (1.74, 2.08)]
+    for (x0, y0), (x1, y1) in zip(segs, segs[1:]):
+        m.tube(pt(x0, y0, 0), pt(x1, y1, 0), 0.112, 0.112, "d43f2c", 8, "wood", cap=True)
+        m.tube(pt(x0, y0 + 0.10, 0), pt(x1, y1 + 0.10, 0), 0.104, 0.104, "333840", 8, "stone", cap=True)
+        m.tube(pt(x0, y0 + 0.18, 0), pt(x1, y1 + 0.18, 0), 0.089, 0.089, "e5eff1", 8)
+
+
+def stone_lantern(m, x, z, scale=1.0):
+    """Mossy East-Asian stone garden lantern (Toro) on a waterside boulder pedestal."""
+    # Emergent mossy boulder base
+    m.ball((x, -0.18, z), (0.68 * scale, 0.42 * scale, 0.62 * scale), "6e7c71", 10, 6, mat="stone")
+    m.ball((x + 0.12 * scale, 0.08 * scale, z - 0.08 * scale), (0.48 * scale, 0.18 * scale, 0.44 * scale), "5e7858", 9, 5, mat="matte")
+    # Carved stone pillar & mid-platform
+    m.tube((x, 0.16 * scale, z), (x, 0.88 * scale, z), 0.14 * scale, 0.11 * scale, "9aa29a", 8, "stone", cap=True)
+    m.tube((x, 0.84 * scale, z), (x, 0.98 * scale, z), 0.28 * scale, 0.32 * scale, "a8afa6", 6, "stone", cap=True)
+    # Glowing lantern firebox chamber
+    m.tube((x, 0.98 * scale, z), (x, 1.32 * scale, z), 0.19 * scale, 0.19 * scale, "ffe08c", 6, "glass", cap=True)
+    for k in range(4):
+        a = TAU * k / 4 + 0.4
+        px, pz = x + math.cos(a) * 0.21 * scale, z + math.sin(a) * 0.21 * scale
+        m.tube((px, 0.96 * scale, pz), (px, 1.34 * scale, pz), 0.032 * scale, 0.030 * scale, "8d958e", 5, "stone")
+    # Flared curved pagoda roof + lotus jewel finial
+    m.tube((x, 1.32 * scale, z), (x, 1.56 * scale, z), 0.46 * scale, 0.12 * scale, "7e8780", 6, "stone", cap=True)
+    m.tube((x, 1.38 * scale, z), (x, 1.61 * scale, z), 0.40 * scale, 0.09 * scale, "dae8ed", 6)
+    m.ball((x, 1.62 * scale, z), (0.09 * scale, 0.11 * scale, 0.09 * scale), "969f98", 8, 5, mat="stone")
+
+
+def ice_shelf(m, x, z, rx, rz, angle):
+    """Overlapping thin plates with weathered notches and drifting powder."""
+    def at(u,v,h):
+        u,v = u*rx,v*rz
+        return (x+u*math.cos(angle)-v*math.sin(angle),h,z+u*math.sin(angle)+v*math.cos(angle))
+    n=29
+    phase=rng.random()*TAU
+    rim, inside, powder=[],[],[]
+    for i in range(n):
+        a=TAU*i/n
+        r=0.87+0.095*math.sin(a*3+phase)+0.055*math.sin(7*a-0.2)+rng.uniform(-0.055,0.04)
+        u,v=r*math.cos(a),r*math.sin(a)
+        rim.append(at(u,v,0.037+rng.uniform(-0.01,0.01)))
+        inside.append(at(u*0.76,v*0.76,0.061))
+        k=0.58+0.14*math.sin(a*3+phase)
+        powder.append(at(u*k+0.09,v*k,0.076))
+    for i in range(n):
+        j=(i+1)%n
+        a,b=rim[i],rim[j]
+        m.face([a,b,(b[0],-0.065,b[2]),(a[0],-0.065,a[2])],"7daeb1",0.78,"wet")
+        m.face([inside[i],inside[j],b,a],"b5d3d1",0.82+0.06*math.sin(i),"wet")
+        m.face([powder[i],powder[j],inside[j],inside[i]],"cfddda",0.91,"snow")
+        m.face([at(0.1,-0.05,0.089),powder[j],powder[i]],"e5eae3",0.98,"snow")
+    for a in (phase,phase+2.8):
+        def seam(r,delta):
+            return at(r*math.cos(a+delta),r*math.sin(a+delta),0.072)
+        m.path([seam(0.55,0),seam(0.64,0.07),seam(0.73,-0.014),seam(0.77,0.02)],
+               0.004,"829fa5",4)
+
+
+def snow_pine(m,x,y,z,height,yaw):
+    """Wind-trained pine with a bent leader, separated boughs and snow on the lee side."""
+    def axis(t):
+        return (x+height*0.105*math.sin(t*2.5)*math.cos(yaw),y+height*t,
+                z+height*0.105*math.sin(t*2.5)*math.sin(yaw))
+    for j in range(7):
+        m.tube(axis(j/7),axis((j+1)/7),height*(0.042-0.035*j/7),height*(0.042-0.035*(j+1)/7),"504b41",8,"wood")
+    for j in range(20):
+        t=0.21+0.74*j/20
+        a=yaw+j*2.39996+rng.uniform(-0.22,0.22)
+        reach=height*(0.37*(1-t)**0.71+0.035)*rng.uniform(0.78,1.18)
+        ox,oy,oz=axis(t)
+        def pos(f,w,h):
+            return (ox+reach*(f*math.cos(a)-w*math.sin(a)),oy+reach*h,
+                    oz+reach*(f*math.sin(a)+w*math.cos(a)))
+        m.tube(pos(0,0,0),pos(0.72,0,-0.14),0.036,0.012,"5a5144",6,"wood")
+        for k,side in enumerate((0,-1,1,-1,1)):
+            f=(0.88 if k==0 else 0.34+k*0.09)
+            w=side*(0.10+0.035*k)
+            cx,cy,cz=pos(f,w,-0.12+0.12*f*f)
+            turn=a+side*0.50
+            length=reach*(0.34 if k else 0.44)
+            green=rng.choice(["193f3b","244c42","325e4e","2b554b"])
+            m.ball((cx,cy,cz),(length,reach*0.115,length*0.50),green,7,4,turn,0.12,0.11,"foliage")
+            for twig in (-1,0,1):
+                tip=turn+twig*0.33
+                m.tube((cx+0.12*length*math.cos(tip),cy,cz+0.12*length*math.sin(tip)),
+                       (cx+1.16*length*math.cos(tip),cy-0.105*reach,cz+1.16*length*math.sin(tip)),
+                       0.10*reach,0.005,green,4,"foliage",cap=False)
+            if k!=1 or j%3:
+                m.ball((cx-length*0.08,cy+0.075*reach,cz),(length*0.87,reach*0.115,length*0.41),
+                       rng.choice(["dfebe7","c9dcd8","e8ede5"]),8,4,turn,0.085,0.045,"snow")
+    m.ball(axis(0.97),(height*0.055,height*0.085,height*0.05),"dbe6df",10,6,noise=0.09,mat="snow")
+
+
+def winter_islet(m,x,z,radius,height,angle):
+    # Snow sticks to rock shoulders; open dark seams separate the stones at water level.
+    river_stone(m,x,0.04,z,radius,0.48,radius*0.77,angle,True)
+    for i in range(7):
+        a=angle+i*TAU/7+rng.uniform(-0.12,0.12)
+        r=radius*rng.uniform(0.26,0.47)
+        bx,bz=x+radius*0.76*math.cos(a),z+radius*0.58*math.sin(a)
+        river_stone(m,bx,0.025,bz,r,0.55*r,r*0.80,a,True)
+    ice_shelf(m,x+radius*0.55*math.cos(angle),z+radius*0.38*math.sin(angle),radius*0.71,radius*0.52,angle)
+    snow_pine(m,x,0.46,z,height,angle)
+    if radius>1.25:
+        snow_pine(m,x+0.44*radius*math.cos(angle),0.30,z+0.44*radius*math.sin(angle),height*0.56,angle+0.72)
+
+
+def _seg_dist(px, pz, ax, az, bx, bz):
+    dx, dz = bx - ax, bz - az
+    l2 = dx * dx + dz * dz
+    t = max(0.0, min(1.0, ((px - ax) * dx + (pz - az) * dz) / max(1e-6, l2)))
+    return math.hypot(px - (ax + t * dx), pz - (az + t * dz))
+
+
+def _in_nav_channel(x, z):
+    """Reserve a clear underwater corridor for the opening boat and casting route."""
+    if _seg_dist(x, z, 0.0, 0.0, 3.0, -2.8) < 2.55:
+        return True
+    if _seg_dist(x, z, 3.0, -2.8, 1.4, 2.2) < 2.85:
+        return True
+    if _seg_dist(x, z, 1.4, 2.2, -1.1, 6.7) < 2.85:
+        return True
+    if _seg_dist(x, z, 13.6, -9.4, 7.3, -3.3) < 2.55:
+        return True
+    if math.hypot(x - (-1.1), z - 6.7) < 3.85:
+        return True
+    return False
 
 
 def lagoon():
@@ -145,7 +298,8 @@ def lagoon():
             xx = x + rng.uniform(-0.26, 0.26)
             zz = z + rng.uniform(-0.26, 0.26)
             pts[x, z] = (xx, depth(xx, zz), zz)
-    palette = ["387c6e", "408777", "32766d", "478574", "428376", "518d7b", "397a74"]
+    # Broken slate beneath the open-water channel.
+    palette = ["4f6965", "58716b", "47605f", "61776c", "4c6463", "6a7b6d", "526a67"]
     for x in range(-size, size):
         for z in range(-size, size):
             a, b, c, d = [pts[i] for i in [(x, z), (x, z + 1), (x + 1, z + 1), (x + 1, z)]]
@@ -157,19 +311,22 @@ def lagoon():
     m.save("bed", material)
 
     m = PaintedMesh()
-    # Chunky, sculpted submerged river boulders (smooth serene water surface above!)
-    for _ in range(440):
+    # Natural clean granite & warm-taupe river boulders (kept strictly low & flat inside the nav channel so ZERO clipping!)
+    for _ in range(235):
         x, z = rng.uniform(-22, 22), rng.uniform(-22, 22)
         y = depth(x, z)
-        scale = rng.uniform(0.32, 1.15)
+        in_ch = _in_nav_channel(x, z)
+        scale = rng.uniform(0.28, 0.65) if in_ch else rng.uniform(0.35, 1.15)
         for j in range(rng.randrange(2, 5)):
-            dx, dz = rng.gauss(0, 0.42) * scale, rng.gauss(0, 0.40) * scale
-            r = rng.uniform(0.18, 0.68) * scale
-            ry = min(r * 0.62, max(0.16, -depth(x + dx, z + dz) * 0.68))
+            dx, dz = rng.gauss(0, 0.40) * scale, rng.gauss(0, 0.38) * scale
+            bx, bz = x + dx, z + dz
+            r = rng.uniform(0.16, 0.56) * scale
+            max_ry = 0.16 if in_ch else max(0.16, -depth(bx, bz) * 0.64)
+            ry = min(r * 0.58, max_ry)
             m.ball(
-                (x + dx, depth(x + dx, z + dz) + ry * 0.35, z + dz),
+                (bx, depth(bx, bz) + ry * 0.30, bz),
                 (r * 1.18, ry, r * 0.88),
-                rng.choice(["6a7e72", "748778", "5d746b", "7e8b77", "62786d", "85917a"]),
+                rng.choice(["526b73", "57757a", "4d6568", "6e8482", "566d6e", "476672"]),
                 9,
                 5,
                 rng.random() * TAU,
@@ -177,289 +334,124 @@ def lagoon():
                 0.16,
                 "stone",
             )
-        if rng.random() < 0.65:
-            kelp(m, x + 0.42, z - 0.25, y, rng.uniform(0.75, 1.45))
-        if rng.random() < 0.42:
-            cabbage_kelp(m, x - 0.36, z + 0.32, y, rng.uniform(0.85, 1.35))
+        if not in_ch and rng.random() < 0.62:
+            watergrass(m, x + 0.42, z - 0.25, y, rng.uniform(0.75, 1.35))
 
-    # Fine river pebbles
-    for _ in range(2100):
+    # Crisp mixed slate & warm-ochre river pebbles
+    for _ in range(420):
         x, z = rng.uniform(-22, 22), rng.uniform(-22, 22)
-        r = rng.uniform(0.028, 0.12)
+        r = rng.uniform(0.028, 0.115)
         m.ball(
-            (x, depth(x, z) + 0.035, z),
-            (r * 1.15, r * 0.52, r * 0.82),
-            rng.choice(["749987", "959f87", "4d786d", "868d76", "9e9781"]),
+            (x, depth(x, z) + 0.032, z),
+            (r * 1.15, r * 0.48, r * 0.82),
+            rng.choice(["869285", "a49d86", "677974", "939480", "b5a382"]),
             5,
             3,
             noise=0.16,
             mat="stone",
         )
 
-    # Underwater swaying kelp & ruffled sea-lettuce accents
-    for _ in range(380):
+    # Underwater pondweed along the quieter banks.
+    for _ in range(155):
         x, z = rng.uniform(-21, 21), rng.uniform(-21, 21)
-        kelp(m, x, z, depth(x, z), rng.uniform(0.60, 1.30))
-    for _ in range(160):
-        x, z = rng.uniform(-19, 19), rng.uniform(-19, 19)
-        cabbage_kelp(m, x, z, depth(x, z), rng.uniform(0.8, 1.35))
+        if not _in_nav_channel(x, z):
+            watergrass(m, x, z, depth(x, z), rng.uniform(0.60, 1.25))
 
-    # Iconic tube sponges / chimney corals (both ochre & lavender clusters!)
-    for idx in range(75):
-        x, z = rng.uniform(-19, 19), rng.uniform(-19, 19)
-        tube_sponges(m, x, z, depth(x, z), "ochre" if idx % 2 == 0 else "lavender")
-    # Hero tube-sponge clusters placed visibly around the opening & golden-hour fishing zones
-    for tx, tz, pal in [
-        (-2.8, -2.5, "ochre"),
-        (2.4, -3.2, "lavender"),
-        (1.6, 2.9, "ochre"),
-        (6.4, -5.6, "lavender"),
-        (2.2, -5.5, "ochre"),
-    ]:
-        tube_sponges(m, tx, tz, depth(tx, tz), pal)
-
-    # Purple sea urchins + warm terracotta starfish & branching corals
-    for _ in range(95):
-        x, z = rng.uniform(-19, 19), rng.uniform(-19, 19)
-        sea_urchin(m, x, z, depth(x, z))
-    for _ in range(110):
-        x, z = rng.uniform(-19, 19), rng.uniform(-19, 19)
-        y = depth(x, z) + 0.08
-        colour = rng.choice(["cc8b63", "b5788a", "c49a62"])
-        for j in range(5):
-            a = rng.random() * TAU
-            dx, dz = math.cos(a) * 0.12, math.sin(a) * 0.12
-            end = (x + dx, min(-0.22, y + rng.uniform(0.16, 0.30)), z + dz)
-            m.tube((x, y, z), end, 0.028, 0.017, colour, 5, "matte")
-            m.tube(end, (end[0] + dx * 0.55, min(-0.18, end[1] + 0.10), end[2] + dz * 0.55), 0.017, 0.008, colour, 5, "matte")
-        sx = x + 0.32
-        for j in range(5):
-            a = TAU * j / 5
-            m.face(
-                [
-                    (sx - 0.038 * math.sin(a), y + 0.016, z + 0.038 * math.cos(a)),
-                    (sx + 0.18 * math.cos(a), y + 0.012, z + 0.18 * math.sin(a)),
-                    (sx + 0.038 * math.sin(a), y + 0.019, z - 0.038 * math.cos(a)),
-                ],
-                "d98656",
-                1.0,
-                "matte",
-            )
-
-    # Floating lily pad clusters with pink/cream water lilies framing the serene cove
-    for _ in range(86):
-        x, z = rng.uniform(-18, 18), rng.uniform(-18, 18)
-        if x * x + z * z < 6.0:
-            continue
-        for j in range(rng.randrange(3, 7)):
-            lily(
-                m,
-                x + rng.uniform(-0.52, 0.52),
-                z + rng.uniform(-0.52, 0.52),
-                rng.uniform(0.10, 0.24),
-                flower=(j == 2 and rng.random() < 0.38),
-                bud=(j == 1 and rng.random() < 0.22),
-            )
-    for x, z in [(-3.4, 2.2), (4.8, -1.6), (5.0, 2.4), (-1.4, -3.6), (8.2, -4.6), (7.6, -0.9)]:
-        for j in range(4):
-            lily(
-                m,
-                x + 0.28 * math.cos(j * 1.7),
-                z + 0.25 * math.sin(j * 1.7),
-                0.18 + 0.025 * (j % 2),
-                flower=(j == 0),
-                bud=(j == 2),
-            )
+    # Submerged rock gardens frame the cast. A few submerged boulders carry most of the composition.
+    for bx,bz,r,yaw in [(-1.1,1.0,0.94,0.7),(0.30,-2.50,0.70,-0.4),(3.4,1.85,1.04,2.1),
+                         (6.65,-0.15,0.96,-0.35),(6.4,-4.35,0.92,1.1),(9.45,-3.2,0.72,0.4),
+                         (1.2,-5.0,0.90,-0.6),(-3.15,-0.95,0.71,2.2),(-0.75,4.25,0.92,1.7)]:
+        ry=min(r*0.58,(-depth(bx,bz)-0.22)*0.74)
+        river_stone(m,bx,depth(bx,bz)+0.22*ry,bz,r,ry,r*0.72,yaw)
+        for ox,oz,scale in [(0.75,0.20,0.58),(-0.55,0.64,0.40),(0.35,-0.78,0.32)]:
+            xx,zz=bx+ox*r,bz+oz*r
+            river_stone(m,xx,depth(xx,zz)+0.055,zz,r*scale,0.35*r*scale,r*scale*0.62,yaw+ox)
+        for ox,oz,sz in [(-0.8,0.12,0.91),(-0.5,-0.63,0.75),(0.88,0.36,0.52)]:
+            xx,zz=bx+ox*r,bz+oz*r
+            watergrass(m,xx,zz,depth(xx,zz),min(sz,(-depth(xx,zz)-0.12)*1.50))
+    shore = json.loads((Path(__file__).resolve().parents[1] / "src/shoreline.json").read_text())
+    timber_pier(m, *shore["pier"])
+    torii_gate(m, *shore["gate"], yaw=0.06)
+    for x, z, scale in shore["lanterns"]:
+        stone_lantern(m, x, z, scale)
+    for x, z, radius, height, angle in shore["islets"]:
+        winter_islet(m, x, z, radius, height, angle)
+    for x, z, rx, rz, yaw in shore["shelves"]:
+        ice_shelf(m, x, z, rx, rz, yaw)
+    # Slender birch trunks by the pier show the scale of the grove against the conifers.
+    for x, z, h in [(-4.3,-4.1,2.15),(-4.0,-4.2,1.68),(-0.46,-5.13,1.84)]:
+        m.tube((x,0.32,z),(x+0.11,h,z),0.065,0.025,"e4ded4",9)
+        for k in range(3):
+            y = 0.74 + k * 0.28
+            dx = (1 if k % 2 else -1) * (0.25 + k * 0.04)
+            m.tube((x+0.05,y,z),(x+dx,y+0.37,z-0.12),0.041,0.021,"d1cbc4",7)
+            m.tube((x+dx,y+0.37,z-0.12),(x+dx*1.30,y+0.66,z-0.08),0.022,0.005,"697477",6)
+            m.tube((x+0.04,y+0.04,z),(x+0.042,y+0.065,z),0.058-k*0.008,0.056-k*0.008,"727a79",8)
+    for rx, rz in [(-3.9, -3.6), (5.2, -7.2), (6.4, 2.4), (4.9, 6.9), (-5.9, 4.4)]:
+        cattail_reeds(m, rx, rz, count=5)
 
     m.save("lagoon")
 
 
-def fish(name, body_top, body_mid, body_belly, fin, marks):
+def winter_fish(name, back, flank, belly, fin):
+    """A slender smelt, a pale-spotted char and a parr-marked landlocked masu."""
     m = PaintedMesh()
-    if name == "carp":
-        profile = [
-            (0.39, 0.006, 0.020, 0.018),
-            (0.33, 0.012, 0.078, 0.064),
-            (0.21, 0.020, 0.132, 0.098),
-            (0.05, 0.024, 0.148, 0.106),
-            (-0.11, 0.016, 0.122, 0.086),
-            (-0.24, 0.006, 0.074, 0.052),
-            (-0.34, 0.000, 0.036, 0.026),
-        ]
-    elif name == "koi":
-        profile = [
-            (0.34, 0.004, 0.016, 0.015),
-            (0.27, 0.009, 0.068, 0.054),
-            (0.14, 0.015, 0.112, 0.082),
-            (-0.02, 0.014, 0.106, 0.076),
-            (-0.16, 0.008, 0.078, 0.054),
-            (-0.27, 0.002, 0.044, 0.030),
-            (-0.35, 0.000, 0.024, 0.018),
-        ]
-    else:
-        profile = [
-            (0.36, 0.004, 0.016, 0.014),
-            (0.30, 0.008, 0.068, 0.052),
-            (0.18, 0.014, 0.114, 0.082),
-            (0.02, 0.016, 0.126, 0.088),
-            (-0.12, 0.010, 0.102, 0.070),
-            (-0.24, 0.004, 0.060, 0.042),
-            (-0.33, 0.000, 0.030, 0.022),
-        ]
+    slender = name == "smelt"
+    height, width = (0.067, 0.044) if slender else (0.101, 0.073)
+    def surface(u, a):
+        radius = 0.11 + 0.89 * math.sin(math.pi * u) ** 0.77 * (0.68 + 0.52 * u)
+        return (-0.34 + 0.69 * u, 0.012 * u + height * radius * math.cos(a),
+                width * radius * math.sin(a))
 
-    sides = 14
-    rings = []
-    start_idx = len(m.points)
-    for x, yc, hy, hz in profile:
-        ring = []
+    rings, sides = 64, 36
+    for j in range(rings):
+        u = (j + 0.5) / rings
         for i in range(sides):
-            a = TAU * i / sides
-            ring.append((x, yc + hy * math.cos(a), hz * math.sin(a)))
-        rings.append(ring)
-
-    snout = (profile[0][0] + 0.024, profile[0][1], 0)
-    tail_pt = (profile[-1][0] - 0.02, 0, 0)
-    for i in range(sides):
-        n = (i + 1) % sides
-        ang = TAU * (i + 0.5) / sides
-        cy = math.cos(ang)
-        col = body_top if cy > 0.35 else (body_belly if cy < -0.35 else body_mid)
-        m.face([snout, rings[0][i], rings[0][n]], col, 1.0, "wet")
-        m.face([tail_pt, rings[-1][n], rings[-1][i]], col, 1.0, "wet")
-
-    for r_idx, (r0, r1) in enumerate(zip(rings, rings[1:])):
-        for i in range(sides):
-            n = (i + 1) % sides
-            ang = TAU * (i + 0.5) / sides
-            cy = math.cos(ang)
-            if cy > 0.30:
-                col = body_top
-            elif cy < -0.25:
-                col = body_belly
-            else:
-                col = body_mid
-            if name == "perch" and r_idx in (1, 2, 3, 4) and r_idx % 2 == 1 and cy > -0.05:
-                col = marks
-            if name == "koi" and r_idx in (1, 3) and cy > 0.15:
-                col = marks  # Crisp white calico koi patches!
-            m.face([r0[i], r1[i], r1[n], r0[n]], col, 1.0 + rng.uniform(-0.02, 0.02), "wet")
-
-    from mathutils import Vector
-
-    for idx in range(start_idx, len(m.points)):
-        px, minus_z, py = m.points[idx]
-        m.smooth[idx] = Vector((px * 0.25, minus_z, py)).normalized()
-
+            a = TAU * (i + 0.5) / sides
+            vertical = math.cos(a)
+            color = back if vertical > 0.43 else belly if vertical < -0.46 else flank
+            if slender and -0.12 < vertical < 0.19:
+                color = "e4f3ef"
+            if name == "yamame" and u < 0.83 and vertical > -0.28:
+                patch_x = ((u * 7.1) % 1 - 0.5) / 0.30
+                if patch_x ** 2 + ((vertical - 0.10) / 0.53) ** 2 < 1:
+                    color = "425d70"
+                elif -0.28 < vertical < -0.05:
+                    color = "d89881"
+            corners = [surface(j/rings, i*TAU/sides), surface((j+1)/rings, i*TAU/sides),
+                       surface((j+1)/rings, (i+1)*TAU/sides), surface(j/rings, (i+1)*TAU/sides)]
+            first = len(m.points)
+            m.face(list(reversed(corners)), color, mat="scales")
+            for idx in range(first, first + 4):
+                x, nz, y = m.points[idx]
+                m.smooth[idx] = Vector(((x - 0.04) * 0.52, nz / width**2, (y - 0.008) / height**2)).normalized()
+    for u in (0, 1):
+        ring = [surface(u, i * TAU / sides) for i in range(sides)]
+        m.face(ring if u == 1 else ring[::-1], flank, mat="wet")
     for side in (-1, 1):
-        ex = 0.26 if name == "carp" else 0.245
-        ey = 0.048
-        ez = side * (0.074 if name == "carp" else 0.064)
-        m.ball((ex, ey, ez), (0.029, 0.029, 0.015), "f7e29c", 10, 6, mat="wet")
-        m.ball((ex + 0.005, ey + 0.002, ez + side * 0.010), (0.017, 0.018, 0.009), "1b201e", 8, 5, mat="wet")
-        m.ball((ex + 0.010, ey + 0.008, ez + side * 0.015), (0.006, 0.006, 0.004), "fff9eb", 6, 4, mat="glass")
-
-        fin_len = 0.20 if name == "carp" else 0.15
-        m.face(
-            [
-                (0.11, -0.015, side * 0.075),
-                (0.01, -0.058, side * (0.080 + fin_len)),
-                (-0.09, -0.074, side * (0.075 + fin_len * 0.85)),
-                (-0.03, -0.045, side * 0.076),
-            ],
-            fin,
-            1.0,
-            "fin",
-        )
-        m.face(
-            [
-                (-0.04, -0.090, side * 0.026),
-                (-0.15, -0.146, side * 0.058),
-                (-0.17, -0.094, side * 0.022),
-            ],
-            fin,
-            0.94,
-            "fin",
-        )
-
-        if name == "carp":
-            m.path(
-                [
-                    (0.365, -0.010, side * 0.028),
-                    (0.405, -0.036, side * 0.068),
-                    (0.382, -0.066, side * 0.102),
-                ],
-                0.0065,
-                "ffda75",
-                5,
-                "fin",
-            )
-
-    tail_reach = -0.60 if name == "carp" else -0.52
-    tail_spread = 0.185 if name == "carp" else 0.145
-    for upper in (-1, 1):
-        m.face(
-            [
-                (-0.31, 0.034 * upper, 0),
-                (tail_reach, tail_spread * upper, 0),
-                (tail_reach + 0.078, 0.036 * upper, 0),
-                (-0.32, 0.0, 0),
-            ],
-            fin,
-            1.05 if upper > 0 else 0.94,
-            "fin",
-        )
-        m.face(
-            [
-                (-0.32, 0.0, 0),
-                (tail_reach + 0.078, 0.036 * upper, 0),
-                (tail_reach + 0.098, 0.0, 0),
-            ],
-            marks if name == "carp" else fin,
-            1.0,
-            "fin",
-        )
-
-    if name == "perch":
-        m.face([(-0.18, 0.092, 0), (-0.12, 0.182, 0), (-0.01, 0.198, 0), (0.10, 0.168, 0), (0.14, 0.098, 0)], fin, 1.0, "fin")
-    else:
-        m.face([(-0.22, 0.090, 0), (-0.15, 0.192, 0), (0.04, 0.206, 0), (0.16, 0.155, 0), (0.15, 0.100, 0)], fin, 1.04, "fin")
-
+        if name == "char":
+            for row, base_angle in enumerate((1.08,1.65)):
+                for i in range(7):
+                    u = 0.12 + i*0.098 + row*0.033
+                    a = side * (base_angle + 0.12*math.sin(i*2.7))
+                    points = []
+                    for n in range(10):
+                        phi = n*TAU/10
+                        xx, yy, zz = surface(u + 0.013*math.cos(phi), a + 0.092*math.sin(phi))
+                        points.append((xx, yy+0.001*math.cos(a), zz+0.0016*math.sin(a)))
+                    m.face(points, "e9e7c9", mat="wet")
+                    m.face(points[::-1], "e9e7c9", mat="wet")
+        eye = surface(0.83, side * 1.28)
+        m.ball(eye,(0.022,0.023,0.012),"d1bb86",10,6,mat="wet")
+        m.ball((eye[0]+0.003,eye[1],eye[2]+side*0.008),(0.014,0.015,0.008),"1e2e35",9,5,mat="wet")
+        m.face([surface(0.66,side*1.8),(0.02,-height*0.60,side*(width+0.055)),
+                (0.075,-height*0.58,side*(width+0.056))],fin,mat="fin")
+    def sail(points):
+        m.face(points, fin, mat="fin")
+        m.face(points[::-1], fin, mat="fin")
+    tail = 0.092 if slender else 0.12
+    for side in (-1,1):
+        sail([(-0.32,side*0.018,0),(-0.47,side*tail,0),(-0.438,side*0.034,0),(-0.385,0,0),(-0.32,0,0)])
+    sail([(0.062,height*0.93,0),(-0.026,height*1.65,0),(-0.12,height*1.34,0),(-0.115,height*0.78,0)])
+    sail([(-0.18,height*0.62,0),(-0.22,height*0.94,0),(-0.245,height*0.58,0)])
     m.save(name)
-
-
-def ray():
-    m = PaintedMesh()
-    # Majestic broad blue-slate eagle ray with bold creamy-white spots (just like source.mp4!)
-    m.ball((0.04, 0.025, 0), (0.50, 0.125, 0.28), "335d73", 20, 9, mat="wet")
-    for side in (-1, 1):
-        m.face(
-            [
-                (0.22, 0.014, side * 0.13),
-                (0.10, 0.022, side * 0.27),
-                (-0.15, -0.032, side * 0.58),
-                (-0.28, -0.042, side * 0.52),
-                (-0.21, -0.018, side * 0.29),
-                (-0.28, 0.005, side * 0.14),
-            ],
-            "416d84",
-            1.0,
-            "wet",
-        )
-        m.ball((0.36, 0.040, side * 0.165), (0.024, 0.024, 0.015), "1d2d33", 8, 5, mat="wet")
-    # Bold organic cream spots across the back & wings
-    for i in range(44):
-        x = rng.uniform(-0.36, 0.38)
-        z = rng.uniform(-0.36, 0.36)
-        height = 1 - ((x - 0.02) / 0.48) ** 2 - (z / 0.36) ** 2
-        if height < 0.08:
-            continue
-        r = rng.uniform(0.022, 0.056)
-        m.ball((x, 0.032 + 0.115 * math.sqrt(height), z), (r, 0.009, r * 0.85), "e4f0e8", 8, 4, mat="wet")
-    m.path(
-        [(-0.28, 0.023, 0), (-0.58, 0.027, 0.03), (-0.88, 0.018, 0.09), (-1.18, 0.02, 0.10)],
-        0.013,
-        "3e6576",
-        6,
-        "wet",
-    )
-    m.save("ray")

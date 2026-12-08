@@ -1,31 +1,46 @@
 import { AbsoluteFill, Audio, Sequence, staticFile, useCurrentFrame, useGameState } from 'raea';
-import { demoStep, FPS, initial, step } from './game';
+import { FPS, initial, sampleDemo, step, type State } from './game';
 import { Hud } from './hud';
 import { World } from './world';
 
-export function Session({ demo = false }: { demo?: boolean }) {
+type View = { width?: number; height?: number; demo?: boolean };
+
+export function Session({ demo = false, width = 1280, height = 720 }: View) {
+  return demo ? <Replay width={width} height={height} /> : <Live width={width} height={height} />;
+}
+
+function Replay({ width, height }: View) {
   const frame = useCurrentFrame();
-  const s = useGameState(initial, demo ? demoStep : step);
-  const soundAge = frame - s.soundAt;
+  return <Scene s={sampleDemo(frame / 2)} demo width={width} height={height} renderFps={FPS * 2} />;
+}
+
+function Live({ width, height }: View) {
+  const s = useGameState(initial, step);
+  return <Scene s={s} width={width} height={height} renderFps={FPS} />;
+}
+
+function Scene({ s, demo = false, width = 1280, height = 720, renderFps }: View & { s: State; renderFps: number }) {
+  const frame = useCurrentFrame();
+  const soundAge = s.frame - s.soundAt;
   const effectFrames: Record<string, number> = { cast: 13, plop: 16, strike: 19, land: 33 };
   const effectGainDb: Record<string, number> = { cast: -8, plop: -6, strike: -6, land: -5 };
   const length = effectFrames[s.sound] ?? 0;
 
   return (
-    <AbsoluteFill style={{ backgroundColor: '#114d4c' }}>
+    <AbsoluteFill style={{ backgroundColor: '#1f3643', fontFamily: 'Microsoft YaHei' }}>
       <World s={s} />
-      <Hud s={s} demo={demo} />
-      {/* Cozy acoustic guitar & kalimba lakeside BGM (loops cleanly every 25s) */}
-      <Sequence from={Math.floor(frame / (25 * FPS)) * 25 * FPS} durationInFrames={25 * FPS} layout="none">
+      <Hud s={s} demo={demo} width={width} height={height} />
+      {/* Winter guitar, keys and bells, on a 25-second loop */}
+      <Sequence from={Math.floor(frame / (25 * renderFps)) * 25 * renderFps} durationInFrames={25 * renderFps} layout="none">
         <Audio src={staticFile('bgm.wav')} gainDb={-5.5} />
       </Sequence>
       {/* Gentle soft lakeside lapping ambience tucked warmly underneath the BGM */}
-      <Sequence from={Math.floor(frame / (12 * FPS)) * 12 * FPS} durationInFrames={12 * FPS} layout="none">
+      <Sequence from={Math.floor(frame / (12 * renderFps)) * 12 * renderFps} durationInFrames={12 * renderFps} layout="none">
         <Audio src={staticFile('lake.wav')} gainDb={-15} />
       </Sequence>
-      {/* Crisp tactile fishing foley harmonized in F Major with the BGM */}
+      {/* Fishing cues follow the live phase transitions */}
       {s.sound && soundAge >= 0 && soundAge < length && (
-        <Sequence from={s.soundAt} durationInFrames={length} layout="none">
+        <Sequence from={s.soundAt * renderFps / FPS} durationInFrames={length * renderFps / FPS} layout="none">
           <Audio src={staticFile(s.sound + '.wav')} gainDb={effectGainDb[s.sound] ?? -6} />
         </Sequence>
       )}

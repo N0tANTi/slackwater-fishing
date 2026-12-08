@@ -1,3 +1,5 @@
+import shore from './shoreline.json' with { type: 'json' };
+
 export const FPS = 30;
 export const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
 export const smooth = (n: number) => {
@@ -5,28 +7,17 @@ export const smooth = (n: number) => {
   return t * t * (3 - 2 * t);
 };
 export type Phase = 'row' | 'aim' | 'cast' | 'wait' | 'bite' | 'reel' | 'lift' | 'catch' | 'miss';
-export type Species = 'perch' | 'carp';
-export const species: Record<
-  Species,
-  { name: string; sub: string; note: string; habitat: string; color: string; accent: string }
-> = {
-  perch: {
-    name: '芦苇鲈',
-    sub: 'Reed Perch',
-    note: '常潜伏在清浅水草与鹅卵石间，白日最易上钩',
-    habitat: '白昼 · 浅滩水草',
-    color: '#93b652',
-    accent: '#486c3e',
-  },
-  carp: {
-    name: '灯笼鲤',
-    sub: 'Lantern Carp',
-    note: '待暮色泛起金光时浮近水面，尾鳍如暖灯摇曳',
-    habitat: '暮金 · 暖光静水',
-    color: '#efa63d',
-    accent: '#c95c28',
-  },
+export type Species = 'smelt' | 'yamame' | 'char';
+export const fishKinds: Species[] = ['smelt', 'yamame', 'char'];
+export const species = {
+  smelt: { name: '西太公鱼', sub: 'Pond smelt', note: '银线般的小鱼成群擦过冰沿。红漂连点两下，便可收线。',
+    habitat: '近投 · 冰缘浅水', color: '#a9cac9', accent: '#426f77', min: 9, range: 6, tempo: 0.071, wait: 56 },
+  yamame: { name: '山女鳟', sub: 'Masu salmon', note: '侧身排着一列深色椭圆斑，游动时露出一线淡粉。',
+    habitat: '中投 · 溪口洄水', color: '#c8a89a', accent: '#775e66', min: 16, range: 9, tempo: 0.043, wait: 66 },
+  char: { name: '白点红点鲑', sub: 'White-spotted char', note: '青灰背上散着乳白圆点。它把漂慢慢拉沉，入手后尾鳍仍在轻摆。',
+    habitat: '远投 · 青石深槽', color: '#8fa897', accent: '#405e55', min: 20, range: 9, tempo: 0.032, wait: 74 },
 };
+
 export interface State {
   frame: number;
   x: number;
@@ -41,10 +32,8 @@ export interface State {
   castZ: number;
   target: Species;
   size: number;
-  perch: number;
-  carp: number;
-  bestPerch: number;
-  bestCarp: number;
+  caught: Record<Species, number>;
+  best: Record<Species, number>;
   isRecord: boolean;
   reel: number;
   slack: number;
@@ -61,6 +50,8 @@ export interface State {
   trails: number[][];
   rowBlend: number;
   rodBlend: number;
+  rodPitch: number;
+  lineLoad: number;
   holdBlend: number;
   oarPhase: number;
   camZoom: number;
@@ -82,12 +73,10 @@ export const initial: State = {
   castNo: 0,
   castX: 0,
   castZ: 0,
-  target: 'perch',
-  size: 47,
-  perch: 0,
-  carp: 0,
-  bestPerch: 0,
-  bestCarp: 0,
+  target: 'smelt',
+  size: 12,
+  caught: { smelt: 0, yamame: 0, char: 0 },
+  best: { smelt: 0, yamame: 0, char: 0 },
   isRecord: false,
   reel: 0,
   slack: 0,
@@ -104,6 +93,8 @@ export const initial: State = {
   trails: [],
   rowBlend: 0,
   rodBlend: 1,
+  rodPitch: 0,
+  lineLoad: 0,
   holdBlend: 0,
   oarPhase: -Math.PI * 0.5,
   camZoom: 0,
@@ -126,6 +117,37 @@ export function evening(frame: number) {
   const t = (frame / FPS) % 76;
   return smooth((t - 9) / 8) * (1 - smooth((t - 45) / 24));
 }
+// Ellipses cover the same snow shelves that Blender places on the lake.
+const obstacles = [
+  ...shore.islets.map(([x, z, r, , angle]) => [x, z, r * 1.43, r * 1.12, angle]),
+  ...shore.shelves.map(([x, z, rx, rz, angle]) => [x, z, rx * 1.06, rz * 1.06, angle]),
+  ...shore.lanterns.map(([x, z, scale]) => [x, z, scale * 0.68, scale * 0.62, 0]),
+  [shore.pier[0] - 0.14, shore.pier[1], 2.4, 0.98, 0],
+  ...[-1.03, 1.03].map(dx => [shore.gate[0] + dx, shore.gate[1], 0.16, 0.16, 0]),
+].map(([x, z, rx, rz, a]) => ({ x, z, rx, rz, cos: Math.cos(a), sin: Math.sin(a) }));
+
+export function openWater(x: number, z: number, margin = 0) {
+  return obstacles.every(o => {
+    const dx = x - o.x, dz = z - o.z;
+    const u = (dx * o.cos + dz * o.sin) / (o.rx + margin);
+    const v = (dz * o.cos - dx * o.sin) / (o.rz + margin);
+    return u * u + v * v > 1;
+  });
+}
+
+export function castLocation(s: State, chargeFrames: number) {
+  const distance = 2.15 + 1.75 * clamp(chargeFrames / 36, 0, 1);
+  const angle = s.heading - 1.06;
+  const dx = Math.cos(angle), dz = -Math.sin(angle);
+  let reach = 0;
+  for (let i = 1; i <= 28; i++) {
+    const next = distance * i / 28;
+    if (!openWater(s.x + next * dx, s.z + next * dz, 0.12)) break;
+    reach = next;
+  }
+  return { x: s.x + reach * dx, z: s.z + reach * dz };
+}
+
 export function step(old: State, input: Input, frame: number): State {
   const keys = input.keys.map((k) => k.toLowerCase());
   const has = (...choices: string[]) => choices.some((k) => keys.includes(k));
@@ -147,6 +169,12 @@ export function step(old: State, input: Input, frame: number): State {
   s.vz = old.vz * 0.925 - Math.sin(s.heading) * thrust;
   s.x = clamp(s.x + s.vx, -12, 12);
   s.z = clamp(s.z + s.vz, -12, 12);
+  if ((s.vx || s.vz) && !openWater(s.x, s.z, 1.52)) {
+    s.x = old.x;
+    s.z = old.z;
+    s.vx = 0;
+    s.vz = 0;
+  }
   if (frame % 7 === 0)
     s.trails = [
       ...old.trails.filter((p) => frame - p[2] < 88),
@@ -164,21 +192,16 @@ export function step(old: State, input: Input, frame: number): State {
       break;
     case 'aim':
       if (released || age >= 43) {
-        const distance = 2.15 + 1.75 * clamp(age / 36, 0, 1),
-          angle = s.heading - 1.06;
-        s.castX = s.x + distance * Math.cos(angle);
-        s.castZ = s.z - distance * Math.sin(angle);
+        const landing = castLocation(s, age);
+        s.castX = landing.x;
+        s.castZ = landing.z;
         s.castNo++;
         s.reel = 0;
         s.slack = 0;
-        s.target = evening(frame) > 0.47 ? 'carp' : 'perch';
-        s.size =
-          s.castNo === 1 && s.target === 'perch'
-            ? 47
-            : s.target === 'carp'
-              ? 72 + ((s.castNo * 4) % 16)
-              : 32 + ((s.castNo * 13) % 24);
-        s.wait = 74 + ((s.castNo * 17) % 36);
+        s.target = age < 21 ? 'smelt' : age < 32 ? 'yamame' : 'char';
+        const fish = species[s.target];
+        s.size = fish.min + ((s.castNo * 5 + Math.round(Math.abs(landing.z) * 3)) % fish.range);
+        s.wait = fish.wait + (s.castNo * 3) % 10;
         change(s, 'cast', 'cast');
       }
       break;
@@ -199,7 +222,7 @@ export function step(old: State, input: Input, frame: number): State {
       }
       break;
     case 'reel':
-      s.reel = clamp(s.reel + (action ? 0.043 : -0.008), 0, 1);
+      s.reel = clamp(s.reel + (action ? species[s.target].tempo : -0.008), 0, 1);
       s.slack = action ? Math.max(0, s.slack - 2) : s.slack + 1;
       if (s.reel >= 1) change(s, 'lift');
       else if (s.slack > 32) {
@@ -209,14 +232,9 @@ export function step(old: State, input: Input, frame: number): State {
       break;
     case 'lift':
       if (age >= 21) {
-        s[s.target]++;
-        if (s.target === 'perch') {
-          s.isRecord = s.size > s.bestPerch;
-          s.bestPerch = Math.max(s.bestPerch, s.size);
-        } else {
-          s.isRecord = s.size > s.bestCarp;
-          s.bestCarp = Math.max(s.bestCarp, s.size);
-        }
+        s.isRecord = s.size > s.best[s.target];
+        s.caught = { ...s.caught, [s.target]: s.caught[s.target] + 1 };
+        s.best = { ...s.best, [s.target]: Math.max(s.best[s.target], s.size) };
         change(s, 'catch', 'land');
       }
       break;
@@ -231,14 +249,12 @@ export function step(old: State, input: Input, frame: number): State {
   // Smooth continuous transition channels (zero 1-frame pops between rowing, stowing oars, casting, and holding catch!)
   const boatSpeed = Math.hypot(s.vx, s.vz);
   const wantRow = s.phase === 'row' && (drive !== 0 || steer !== 0 || boatSpeed > 0.018);
-  s.rowBlend = clamp(old.rowBlend + (wantRow ? 0.105 : -0.085), 0, 1);
+  s.rowBlend = clamp(old.rowBlend + (wantRow ? 0.095 : -0.075), 0, 1);
 
   if (wantRow) {
-    // Smooth integrated rowing cycle speed proportional to boat propulsion
     const speedFactor = clamp(boatSpeed / 0.055, 0.35, 1.15);
     s.oarPhase = old.oarPhase + 0.155 * speedFactor;
   } else if (s.rowBlend > 0.001) {
-    // Gently feather blades up out of the water (toward -pi/2 mod 2pi) as oars swing smoothly back to stow!
     const tau = Math.PI * 2;
     const target = Math.round((old.oarPhase + Math.PI * 0.5) / tau) * tau - Math.PI * 0.5;
     s.oarPhase = old.oarPhase + (target - old.oarPhase) * 0.22;
@@ -246,24 +262,36 @@ export function step(old: State, input: Input, frame: number): State {
     s.oarPhase = -Math.PI * 0.5;
   }
 
-  const wantHold = s.phase === 'catch';
-  s.holdBlend = clamp(old.holdBlend + (wantHold ? 0.15 : -0.15), 0, 1);
+  const newAge = frame - s.since;
+  const wantHold = s.phase === 'catch' || (s.phase === 'lift' && newAge >= 9);
+  s.holdBlend = clamp(old.holdBlend + (wantHold ? 0.083 : -0.081), 0, 1);
 
+  let targetPitch = 0;
+  if (s.phase === 'aim') targetPitch = smooth(newAge / 30);
+  if (s.phase === 'reel') targetPitch = 0.60 + 0.09 * Math.sin(newAge * 0.34);
+  if (s.phase === 'lift' || s.phase === 'catch') targetPitch = 0.85;
+  const pitchResponse = s.phase === 'cast' ? 0.36 : 0.24;
+  s.rodPitch = old.rodPitch + (targetPitch - old.rodPitch) * pitchResponse;
+  const load = s.phase === 'reel' ? 0.68 + 0.27 * Math.sin(newAge * 0.49)
+    : s.phase === 'bite' ? 0.25 * (1 - Math.cos(newAge * 0.65)) : 0;
+  s.lineLoad = old.lineLoad + (load - old.lineLoad) * 0.33;
+
+  const oarsStowed = s.rowBlend < 0.06;
   const wantRod =
-    ['aim', 'cast', 'wait', 'bite', 'reel', 'lift'].includes(s.phase) ||
-    (s.phase === 'row' && !wantRow && s.rowBlend < 0.25);
-  s.rodBlend = clamp(old.rodBlend + (wantRod ? 0.115 : -0.125), 0, 1);
+    oarsStowed &&
+    (['aim', 'cast', 'wait', 'bite', 'reel', 'lift'].includes(s.phase) || (s.phase === 'row' && !wantRow));
+  s.rodBlend = clamp(old.rodBlend + (wantRod ? 0.062 : -0.115), 0, 1);
 
   // 2nd-order critically damped cinema dolly spring (C1-smooth velocity, zero overshoot, zero camera-lurch!)
-  const newAge = frame - s.since;
-  const wantZoom = s.phase === 'catch' && newAge < 76 ? 1 : 0;
+  const wantZoom = s.phase === 'lift' ? smooth((newAge - 4) / 17)
+    : s.phase === 'catch' ? 1 - smooth((newAge - 46) / 50) : 0;
   const wz = 0.21;
   const accZoom = wz * wz * (wantZoom - old.camZoom) - 2 * wz * old.camZoomV;
   s.camZoomV = old.camZoomV + accZoom;
   s.camZoom = clamp(old.camZoom + s.camZoomV, 0, 1);
 
   const focusBias = ['cast', 'wait', 'bite', 'reel'].includes(s.phase) ? 0.16 : 0;
-  const targetCamX = s.x - 1.18 * s.camZoom + (s.castX - s.x) * focusBias;
+  const targetCamX = s.x - 0.99 * s.camZoom + (s.castX - s.x) * focusBias;
   const targetCamZ = s.z + 0.05 + (s.castZ - s.z) * focusBias;
   const wp = 0.20;
   const accX = wp * wp * (targetCamX - old.camX) - 2 * wp * old.camVX;
@@ -277,20 +305,13 @@ export function step(old: State, input: Input, frame: number): State {
 }
 export const demoKeys: Record<number, string[]> = {
   0: [],
-  4: ['ArrowUp'],
-  28: [' '],
-  70: [],
-  203: [' '],
-  235: [],
-  344: ['ArrowUp', 'ArrowLeft'],
-  353: ['ArrowUp'],
-  395: [],
-  404: [' '],
-  434: [],
-  576: [' '],
-  607: [],
-  682: [' '],
-  684: [],
+  8: ['ArrowUp'], 44: [],
+  75: [' '], 93: [],
+  185: [' '], 208: [],
+  323: ['ArrowUp', 'ArrowLeft'], 332: ['ArrowUp'], 363: [],
+  375: [' '], 413: [],
+  525: [' '], 564: [],
+  688: ['j'], 690: [],
 };
 export function demoStep(s: State, _input: Input, frame: number): State {
   let keys: string[] = [];
@@ -299,4 +320,25 @@ export function demoStep(s: State, _input: Input, frame: number): State {
     keys = demoKeys[at];
   }
   return step(s, { keys }, frame);
+}
+
+// The film samples the same fixed-tick replay as the game, including its discrete input and sound events.
+const replay: State[] = [];
+const continuous = ['x', 'z', 'vx', 'vz', 'heading', 'camZoom', 'camX', 'camZ',
+  'rowBlend', 'rodBlend', 'rodPitch', 'lineLoad', 'holdBlend'] as const;
+
+export function sampleDemo(tick: number): State {
+  const base = Math.floor(tick);
+  while (replay.length <= base + 1) {
+    const frame = replay.length;
+    replay.push(demoStep(frame ? replay[frame - 1] : initial, { keys: [] }, frame));
+  }
+  const a = replay[base], b = replay[base + 1], weight = tick - base;
+  if (weight === 0) return a;
+  const state = { ...a, frame: tick };
+  for (const key of continuous) state[key] += (b[key] - a[key]) * weight;
+  const delta = b.oarPhase - a.oarPhase;
+  state.oarPhase += Math.atan2(Math.sin(delta), Math.cos(delta)) * weight;
+  if (a.phase === b.phase || a.phase === 'reel') state.reel += (b.reel - a.reel) * weight;
+  return state;
 }
