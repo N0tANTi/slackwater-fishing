@@ -9,7 +9,7 @@ from angler import build_angler
 from geometry import rng
 from lagoon import lagoon, winter_fish
 from sound import soundscape
-from otter import companion
+from dog import build_dog
 from ripple import ripple_map
 
 hull()
@@ -22,8 +22,11 @@ for _ in range(27635):
 winter_fish("smelt", "719594", "a8c8c7", "ecedda", "97aaa1")
 winter_fish("char", "4b6d66", "85958a", "e4d5b5", "bd8663")
 winter_fish("yamame", "688388", "bdc6b6", "efdec7", "bb9683")
-companion()
+# Preserve the established basin and lakebed when companion geometry changes.
+for _ in range(1756):
+    rng.random()
 ripple_map()
 lagoon()
 soundscape()
 build_angler()
+build_dog()

@@ -6,7 +6,7 @@ import bevy_pbr::render::forward_io::VertexOutput;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> ripple_a: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var<uniform> ripple_b: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> ripple_c: vec4<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(6) var<uniform> otter_pose: vec4<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var<uniform> dog_pose: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var<uniform> lantern_pose: vec4<f32>;
 
 /* WINTER_REFLECTION_TREES */
@@ -141,7 +141,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     + slope(q,t,vec2<f32>(0.71,-0.704),25.2,6.19,0.047,pixel);
   let grad = crossing * (0.32+gust) + long_slope + capillary * (0.51+0.73*gust);
   let n = normalize(vec3<f32>(-grad.x,1.0,-grad.y));
-  let eye = normalize(vec3<f32>(water_clock.w, otter_pose.w, lantern_pose.w) - in.world_position.xyz);
+  let eye = normalize(vec3<f32>(water_clock.w, dog_pose.w, lantern_pose.w) - in.world_position.xyz);
   let sky_ray = reflect(-eye,n);
   let sun_direction = normalize(mix(vec3<f32>(0.16,0.68,-0.72),vec3<f32>(0.23,0.59,-0.78),gold));
   let half_vec = normalize(sun_direction+eye);
@@ -193,22 +193,28 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
   let arc_break = smoothstep(-0.35, 0.35, sin(fd_ang * 3.0 + fd * 4.0 - t * 1.4));
   let rings = smoothstep(0.76, 0.94, ring_wave) * arc_break * exp(-2.8 * fd) * float_pose.z * (0.24 + 0.76 * bite_boost);
 
-  // Dramatic graphic white splash burst ring on fish leap / strike!
-  let sp_r = 0.16 + splash_t * 0.72;
-  let sp_ring = exp(-30.0 * abs(fd - sp_r)) * (1.0 - splash_t) * step(0.001, splash_t)
-    * (0.45 + 0.55 * smoothstep(0.18, 0.65, sin(fd_ang * 7.0 + micro * 5.0)));
-  let sp_outer = exp(-44.0 * abs(fd - (sp_r + 0.28))) * (1.0 - splash_t) * step(0.001, splash_t) * 0.72;
+  // Two wavefronts start at contact. The second follows the returning float.
+  let sp_r = 0.042 + 0.82*splash_t - 0.19*splash_t*splash_t;
+  let ripple_edge = fd + 0.008*sin(3.0*fd_ang+t*1.1) + 0.005*sin(7.0*fd_ang);
+  let fade = (1.0-splash_t) * smoothstep(0.0,0.045,splash_t);
+  let sp_ring = exp(-39.0*abs(ripple_edge-sp_r))*fade
+    * (0.56+0.44*smoothstep(-0.35,0.55,sin(3.0*fd_ang+micro*3.0)));
+  let sp_outer = exp(-52.0*abs(ripple_edge-(sp_r-0.135)))*fade*smoothstep(0.19,0.33,splash_t)*0.49;
 
   // Active fighting fish surface swirl rings trailing behind the darting fish during reel
   let fight_ring = smoothstep(0.74, 0.94, sin(fd * 24.0 - t * 11.0)) * arc_break
     * exp(-1.9 * fd) * step(0.5, bite_boost) * 0.85;
 
-  // Back-floating companion otter crisp white halo ripple
-  let od = p - otter_pose.xy;
-  let o_dist = length(od);
-  let o_ang = atan2(od.y, od.x);
-  let otter_rim = exp(-48.0 * abs(o_dist - 0.36)) * (0.45 + 0.55 * smoothstep(-0.2, 0.5, sin(o_ang * 2.0 + t * 1.5))) * 0.72;
-  let otter_ring = smoothstep(0.80, 0.95, sin(o_dist * 20.0 - t * 3.8)) * exp(-3.4 * o_dist) * smoothstep(0.32, 0.45, o_dist) * 0.45;
+  // Shoulder bow wave and a broken V behind the paddling pup.
+  let od = p - dog_pose.xy;
+  let forward = vec2<f32>(cos(dog_pose.z),-sin(dog_pose.z));
+  let along = dot(od,forward);
+  let side = dot(od,vec2<f32>(-forward.y,forward.x));
+  let shoulder = length(vec2<f32>((along-0.060)*0.63,side));
+  let dog_rim = exp(-62.0*abs(shoulder-0.172))*smoothstep(-0.18,0.18,along)*0.77;
+  let behind = max(-along,0.0);
+  let arm = exp(-42.0*abs(abs(side)-(0.132+0.28*behind)));
+  let dog_ring = arm*smoothstep(0.03,0.18,behind)*exp(-2.6*behind)*(0.54+0.46*cos(13.0*behind-t*5.8));
 
   let trailing = 0.44*(blade_ripple(p,ripple_a,micro)+blade_ripple(p,ripple_b,micro)) + 0.40*passing_wake(p,ripple_c);
 
@@ -229,7 +235,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     + sky * (fresnel * 1.70 + 0.034 * (1.0 - n.y));
 
   col += mix(vec3<f32>(0.044,0.092,0.102),vec3<f32>(0.15,0.13,0.097),gold)*sky_ripple;
-  let line_amt = clamp(hull_rim * 0.17 + stern_arc * 0.18 + wake + rings + fight_ring + sp_ring + sp_outer + trailing + otter_rim * 0.37 + otter_ring * 0.7, 0.0, 1.0);
+  let line_amt = clamp(hull_rim * 0.17 + stern_arc * 0.18 + wake + rings + fight_ring + sp_ring + sp_outer + trailing + dog_rim * 0.37 + dog_ring * 0.7, 0.0, 1.0);
   let glint_amt = clamp(liquid_glint,0.0,1.0);
 
   let line_col = mix(vec3<f32>(0.96, 1.00, 0.98), vec3<f32>(1.12, 0.98, 0.82), clamp(gold * 0.52 + lantern_pool, 0.0, 1.0));

@@ -17,9 +17,10 @@ import { Cylinder, Mesh3d, Torus } from 'raea/mesh';
 import { StandardMaterial } from 'raea/pbr';
 import { Quat, Transform } from 'raea/transform';
 import { Water } from './water';
+import { dogPose } from './companion';
 import { rigRotation } from './rowing';
 import { castLocation, clamp, evening, FPS, smooth, type State } from './game';
-import { bodyPoint, getCamera, getFishingKinematics, anglerFrame, heldFish, quadBezier, type V } from './motion';
+import { floatAtRod, flightFraction, bodyPoint, getCamera, anglerFrame, heldFish, quadBezier, type V } from './motion';
 
 const wave = Math.sin;
 
@@ -45,7 +46,7 @@ function Asset({
       rotation={rot}
       scale={size}
       animation={swimming ? 0 : undefined}
-      allowOverlap={id === 'lagoon' || id === 'bed' || id.startsWith('oar-') || id === 'lifting-fish' || id === 'skiff' || id === 'landed-fish' || id.startsWith('angler-')}
+      allowOverlap={id === 'lagoon' || id === 'bed' || id.startsWith('oar-') || id === 'lifting-fish' || id === 'skiff' || id === 'landed-fish' || id.startsWith('angler-') || id.startsWith('dog-')}
     />
   );
 }
@@ -202,27 +203,28 @@ export function World({ s }: { s: State }) {
   const cam = getCamera(s);
   const { k, rig } = anglerFrame(s);
   const bob = k.bob;
-  // Re-evaluate cast flying float from final interpolated rod tip
-  const floatPos: V = s.phase === 'cast' ? getFishingKinematics(s, rig.rodTipWorld).floatPos : k.floatPos;
-
-  const line = ['cast', 'wait', 'bite', 'reel', 'lift'].includes(s.phase);
-  const lineEnd: V = s.phase === 'lift' ? k.fishPos : floatPos;
-  const lineSag = s.phase === 'reel' || s.phase === 'lift' ? 0.012 : s.phase === 'bite' ? 0.035 : 0.11;
+  const floatPos = floatAtRod(s,k,rig.rodTipWorld);
+  const line = ['cast', 'wait', 'bite', 'reel', 'lift', 'miss'].includes(s.phase);
+  const arc = s.phase === 'cast' && s.launch ? Math.sin(Math.PI*flightFraction(s)) : 0;
+  const lineSag = s.phase === 'reel' || s.phase === 'lift' ? 0.012 : s.phase === 'bite' ? 0.035 : !line || s.phase === 'cast' ? 0.012 + 0.56*arc : 0.11;
   const lineCtrl: V = [
-    (rig.rodTipWorld[0] + lineEnd[0]) * 0.5,
-    (rig.rodTipWorld[1] + lineEnd[1]) * 0.5 - lineSag,
-    (rig.rodTipWorld[2] + lineEnd[2]) * 0.5,
+    (rig.rodTipWorld[0] + floatPos[0]) * 0.5 - 0.24*arc*Math.cos(s.heading),
+    (rig.rodTipWorld[1] + floatPos[1]) * 0.5 - lineSag,
+    (rig.rodTipWorld[2] + floatPos[2]) * 0.5 + 0.24*arc*Math.sin(s.heading),
   ];
 
   const bow = bodyPoint(s, 1.48, 0.70 + bob, 0.0);
   const lanternGlow = smooth((sun - 0.16) / 0.36);
-  const swimYaw = s.heading - 0.35 + 0.11 * wave(t * 1.3);
-  const buddy = bodyPoint(
-    s,
-    -1.73 + 0.49 * wave(t * 0.51),
-    0.010 + 0.015 * wave(t * 4),
-    -1.7 + 0.35 * wave(t * 0.63),
-  );
+  const dog = dogPose(s);
+  const flight = s.phase === 'cast' && s.launch ? flightFraction(s) : 0;
+  const tilt = s.phase === 'cast' ? -1.05*Math.sin(Math.PI*flight) :
+    s.phase === 'wait' ? 0.56*Math.sin(age*0.57)*Math.exp(-age/5.6) : 0;
+  const floatAxis: V = [Math.cos(s.heading)*Math.sin(tilt),Math.cos(tilt),-Math.sin(s.heading)*Math.sin(tilt)];
+  const onFloat = (d: number): V => floatPos.map((v,i)=>v+d*floatAxis[i]) as V;
+  const lure = onFloat(-0.157);
+  // The light spoon streams behind the cork until the leader straightens on descent.
+  lure[0] -= 0.13*arc*Math.cos(s.heading);
+  lure[2] += 0.13*arc*Math.sin(s.heading);
 
   const mixHex = (a: number[], b: number[], w: number) =>
     '#' +
@@ -240,7 +242,7 @@ export function World({ s }: { s: State }) {
   const rodPts = Array.from({ length: 5 }, (_, i) =>
     quadBezier(rig.rodButtWorld, rig.rodCtrlWorld, rig.rodTipWorld, i / 4),
   );
-  const linePts = Array.from({ length: 7 }, (_, i) => quadBezier(rig.rodTipWorld, lineCtrl, lineEnd, i / 6));
+  const linePts = Array.from({ length: 7 }, (_, i) => quadBezier(rig.rodTipWorld, lineCtrl, floatPos, i / 6));
 
   return (
     <>
@@ -284,7 +286,7 @@ export function World({ s }: { s: State }) {
       <Shoal s={s} />
       <Water
         s={s}
-        otter={[buddy[0], buddy[2], swimYaw]}
+        dog={[s.dogX, s.dogZ, s.dogYaw]}
         bow={bow}
         floatPos={floatPos}
         fishTrail={k.fishTrail}
@@ -292,7 +294,10 @@ export function World({ s }: { s: State }) {
       />
 
 
-      <Asset id="otter" at={buddy} rot={[0.06 * wave(t * 3), swimYaw, 0.05 * wave(t * 2.7)]} size={0.86} />
+      <Asset id="dog-body" at={dog.at} rot={dog.rot} />
+      <Asset id="dog-head" at={dog.head} rot={dog.headRot} />
+      <Asset id="dog-tail" at={dog.tail} rot={dog.tailRot} />
+      {dog.paws.map((paw,i) => <Asset key={i} id={'dog-leg-'+i} file="dog-paw" at={paw.at} rot={paw.rot} />)}
 
       {lanternGlow > 0.02 && (
         <PointLight
@@ -338,7 +343,8 @@ export function World({ s }: { s: State }) {
 
       <Asset id="angler-seat" at={rig.hip} rot={[0,rig.seatYaw,0]} />
       <Asset id="angler-parka" at={rig.hip} rot={rig.torsoRotation} />
-      <Asset id="angler-head" at={rig.neck} rot={rig.headRotation} />
+      <Asset id="angler-head" at={rig.neck} rot={rig.headRotation} size={[1.38,1.24,1.30]} />
+      <Asset id="angler-eyes" at={rig.eyeLine} rot={rig.headRotation} size={[1.38,1.24*rig.eyeOpen,1.30]} />
 
       {rig.arms.map((arm) => {
         const tag = arm.sign < 0 ? 'row-l' : 'row-r';
@@ -412,23 +418,14 @@ export function World({ s }: { s: State }) {
       <Stick id="rod-reel" a={rig.spindle} b={rig.hub} r={0.046} color="#485958" roughness={0.36} />
       <Stick id="rod-crank" a={rig.hub} b={rig.crank} r={0.010} color="#b99764" roughness={0.38} />
 
-      {/* Red cork bobber riding neatly at the rod tip whenever line is not cast */}
-      {!line && s.phase !== 'lift' && (
-        <Bead
-          id="cork-stowed"
-          at={[rig.rodTipWorld[0], rig.rodTipWorld[1] - 0.045, rig.rodTipWorld[2]]}
-          scale={[0.056, 0.074, 0.056]}
-          color="#ef3c26"
-          roughness={0.22}
-        />
-      )}
-
       {/* Droplets from the float landing and the fish clearing the water. */}
       {splash &&
         Array.from({ length: 7 }, (_, i) => {
-          const cycle = clamp(age / (s.phase === 'lift' ? 17 : 14), 0, 1);
+          const span = (s.phase === 'lift' ? 14 : 9) + (i*7 % 4);
+          const cycle = (age - (i*3 % 5)*0.65) / span;
+          if (cycle <= 0 || cycle >= 1) return null;
           const a = i * 2.55;
-          const radius = 0.08 + cycle * (s.phase === 'lift' ? 0.38 : 0.24) + (i % 3) * 0.04;
+          const radius = 0.029 + cycle * (s.phase === 'lift' ? 0.38 : 0.24) + (i % 3) * 0.017 * cycle;
           const drop = 0.007 + (s.phase === 'lift' ? 0.024 : 0.013) * Math.sin(Math.PI * cycle) ** 2;
           return (
             <Bead
@@ -436,7 +433,7 @@ export function World({ s }: { s: State }) {
               id={'spray-' + i}
               at={[
                 k.splashOrigin[0] + radius * Math.cos(a),
-                0.04 + cycle * (1 - cycle) * ((s.phase === 'lift' ? 1.15 : 0.65) + (i % 3) * 0.20),
+                0.018 + cycle * (1 - cycle) * ((s.phase === 'lift' ? 1.15 : 0.65) + (i % 3) * 0.20),
                 k.splashOrigin[1] + radius * Math.sin(a),
               ]}
               scale={[drop, drop * 1.45, drop]}
@@ -449,8 +446,7 @@ export function World({ s }: { s: State }) {
         })}
 
       {/* Taut fishing line + red-and-cream cork float tracking the darting fish */}
-      {line && (
-        <>
+      <>
           {linePts.slice(0, -1).map((p0, idx) => (
             <Stick
               key={idx}
@@ -463,16 +459,17 @@ export function World({ s }: { s: State }) {
               roughness={0.25}
             />
           ))}
-          <Bead id="cork" at={floatPos} scale={[0.072, 0.098, 0.072]} color="#ef3c26" roughness={0.22} />
+          <Stick id="line-leader" a={onFloat(-0.030)} b={lure} r={0.0034} color="#b9c8bb" castShadow={false} />
+          <Bead id="cork-spoon" at={lure} scale={[0.021,0.033,0.012]} color="#d6a25c" roughness={0.27} />
+          <Bead id="cork" at={floatPos} scale={[0.063, 0.072, 0.063]} color="#dc4029" roughness={0.24} />
           <Bead
             id="cork-tip"
-            at={[floatPos[0], floatPos[1] + 0.082, floatPos[2]]}
-            scale={[0.033, 0.046, 0.033]}
+            at={onFloat(0.064)}
+            scale={[0.036, 0.032, 0.036]}
             color="#f9dc94"
             roughness={0.30}
           />
-        </>
-      )}
+      </>
 
       {/* Aiming cast marker */}
       {s.phase === 'aim' && (

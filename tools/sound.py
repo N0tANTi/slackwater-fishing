@@ -223,7 +223,7 @@ def soundscape():
 
     # 2. Synthesize clean, soft, low-hiss lakeside ambience & F-major harmonized fishing foley
     sr = 24000
-    for kind, duration in [("lake", 12), ("cast", 0.45), ("plop", 0.55), ("strike", 0.65), ("land", 1.10)]:
+    for kind, duration in [("lake", 12), ("cast", 0.45), ("plop", 0.55), ("strike", 0.65), ("land", 1.10), ("splash", 0.48)]:
         rng = Random(45)
         samples = array("h")
         lp = 0.0
@@ -249,6 +249,11 @@ def soundscape():
                 # Silky rod whoosh
                 whoosh = (lp - lp2) * 1.1 + lp2 * 0.55
                 v = whoosh * 0.55 * sin(pi * t / duration) ** 2
+            elif kind == "splash":
+                # A short entry tick, then a quieter air bubble as the float resurfaces.
+                v = 0.29 * exp(-t * 52) * (lp - lp2) + 0.33 * exp(-t * 30) * sin(2*pi*(480*t-820*t*t))
+                dt = max(0, t - 0.083)
+                v += 0.13 * exp(-dt * 30) * sin(2*pi*(640*dt+510*dt*dt))
             elif kind == "plop":
                 # Crisp upward pitch-sweep water droplet "bloop!"
                 bubble_f = 280 + 500 * (1 - exp(-t * 19))

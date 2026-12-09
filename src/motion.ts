@@ -1,4 +1,5 @@
-import { clamp, FPS, smooth, type State } from './game.ts';
+import type { State } from './game.ts';
+import { clamp, FPS, smooth } from './math.ts';
 import { floatHeight, paddle, rigRotation, strokePhase } from './rowing.ts';
 
 export type V = [number, number, number];
@@ -81,6 +82,19 @@ export function projectToScreen(world: V, cam: CameraInfo, width = 1280, height 
   return [(ndcX * 0.5 + 0.5) * width, (0.5 - ndcY * 0.5) * height];
 }
 
+export const RELEASE_TICK = 5;
+export const CAST_TICKS = 28;
+
+// A short leader swings back while the angler raises the rod.
+export function attachedFloat(s: State, tip: V): V {
+  const lag = 0.045 + 0.086*s.rodPitch;
+  return [tip[0]-lag*Math.cos(s.heading), tip[1]-0.16, tip[2]+lag*Math.sin(s.heading)];
+}
+
+export function flightFraction(s: State) {
+  return clamp((s.frame - s.since - RELEASE_TICK) / (CAST_TICKS - RELEASE_TICK), 0, 1);
+}
+
 export interface FishingKinematics {
   bob: number;
   roll: number;
@@ -153,14 +167,21 @@ export function getFishingKinematics(s: State, tip: V): FishingKinematics {
   // Exact water-surface landing spot beside starboard bow (continuous handoff from reel -> lift!)
   const boatSide = bodyPoint(s, 0.52, 0.0, 0.94);
 
-  const flying = s.phase === 'cast' ? smooth(age / 20) : 1;
-  let floatPos: V = [
-    tip[0] + (s.castX - tip[0]) * flying,
-    0.072 + 0.020 * wave(t * 4.8),
-    tip[2] + (s.castZ - tip[2]) * flying,
-  ];
+  const restHeight = 0.064 + 0.015 * wave(t * 4.8);
+  let floatPos: V = [s.castX, restHeight, s.castZ];
   if (s.phase === 'cast') {
-    floatPos[1] = tip[1] * (1 - flying) + 2.55 * flying * (1 - flying) + 0.07;
+    if (s.launch) {
+      const u = flightFraction(s);
+      const loft = 0.77 + 0.45*s.castPower;
+      floatPos = lerpV(s.launch, [s.castX, 0.055, s.castZ], u);
+      floatPos[1] += 4*loft*u*(1-u);
+    } else {
+      floatPos = attachedFloat(s, tip);
+    }
+  } else if (s.phase === 'wait') {
+    // Keep downward momentum through contact, then let buoyancy damp the rebound.
+    floatPos[1] = restHeight + Math.exp(-age/5.4) *
+      ((0.055-restHeight)*Math.cos(age*0.64) - 0.120*Math.sin(age*0.64));
   }
 
   let fishPos: V = [s.castX, -0.25, s.castZ];
@@ -241,6 +262,16 @@ export function getFishingKinematics(s: State, tip: V): FishingKinematics {
   };
 }
 
+export function floatAtRod(s: State, k: FishingKinematics, tip: V): V {
+  const stowed = attachedFloat(s,tip);
+  const age = s.frame-s.since;
+  if (s.phase === 'lift') return lerpV(k.floatPos,stowed,smooth((age-10)/11));
+  if (s.phase === 'miss' && s.retractFrom) return lerpV(s.retractFrom,stowed,smooth(age/12));
+  if (s.phase === 'row' || s.phase === 'aim' || s.phase === 'catch') return stowed;
+  if (s.phase === 'cast' && !s.launch) return stowed;
+  return k.floatPos;
+}
+
 function fromJoint(origin: V, yaw: number, pitch: number, x: number, y: number, z: number): V {
   const cz = z*Math.cos(pitch) + y*Math.sin(pitch);
   return [origin[0] + x*Math.cos(yaw) + cz*Math.sin(yaw),
@@ -293,14 +324,19 @@ export function getUnifiedCharacterRig(s: State, k: FishingKinematics, activeRod
   const phase = strokePhase(k.stroke);
   const hip = bodyPoint(s,-0.18,0.416+bob,0);
   const seatYaw = s.heading - 1.44;
+  const castAge = s.frame - s.since;
+  const follow = s.phase === 'cast' ? Math.sin(Math.PI*smooth(castAge/18)) : 0;
   const torsoPitch = (0.024 + 0.25*Math.cos(phase - 0.22)*s.rowDirection) * rowDeploy
-    + (0.045 + 0.080*s.lineLoad - 0.095*s.rodPitch)*(1-rowDeploy);
-  const torsoYaw = fisherYaw + (0.045*Math.sin(phase) + 0.080*s.steerEffort)*rowDeploy;
-  const neck = fromJoint(hip,torsoYaw,torsoPitch,0,0.465,0.009);
+    + (0.045 + 0.080*s.lineLoad - 0.18*s.rodPitch + 0.19*follow)*(1-rowDeploy);
+  const torsoYaw = fisherYaw - 0.12*s.rodPitch + 0.13*follow + (0.045*Math.sin(phase) + 0.080*s.steerEffort)*rowDeploy;
+  const neck = fromJoint(hip,torsoYaw,torsoPitch,0,0.445,0.009);
   const headYaw = fisherYaw + (1-rowDeploy)*(1-holdWeight)*0.18 + (0.22 + 0.085*Math.sin(phase-0.38))*rowDeploy;
   const presentation = s.phase === 'catch' ? smooth((s.frame-s.since-4)/23) : 0;
-  const headPitch = 0.08 + 0.27*torsoPitch + 0.11*s.lineLoad - 0.13*rowDeploy - 0.12*presentation;
+  const headPitch = -0.080 + 0.27*torsoPitch + 0.11*s.lineLoad - 0.13*rowDeploy - 0.14*presentation;
 
+  const eyeLine = fromJoint(neck,headYaw,headPitch,0,0.159*1.24,0);
+  const blinkPhase = ((s.frame+63)%127);
+  const eyeOpen = 1 - 0.90*Math.sin(Math.PI*clamp(blinkPhase/5.4,0,1))**2;
   const oarL = paddle(s,-1), oarR = paddle(s,1);
   const stowedButt = bodyPoint(s, -0.055, 0.505 + bob, 0.30);
   const stowedTip = bodyPoint(s, 1.36, 0.471 + bob, 0.38);
@@ -339,7 +375,7 @@ export function getUnifiedCharacterRig(s: State, k: FishingKinematics, activeRod
     const elbowWorld = solveTwoBoneIK(shoulderWorld,handWorld,0.293,0.303,bendHint);
     return {sign,shoulderWorld,elbowWorld,handWorld};
   };
-  return { rowDeploy, hip, seatYaw, neck, torsoRotation: rigRotation(torsoYaw,torsoPitch),
+  return { rowDeploy, hip, seatYaw, neck, eyeLine, eyeOpen, torsoRotation: rigRotation(torsoYaw,torsoPitch),
     headRotation: rigRotation(headYaw,headPitch), oars: [oarL,oarR],
     arms: [buildArm(-1,oarL.gripWorld),buildArm(1,oarR.gripWorld)],
     rodButtWorld,rodCtrlWorld,rodTipWorld,grip,spindle,hub,crank };
@@ -350,7 +386,7 @@ export function anglerFrame(s: State) {
   // Draw the grip towards the chest under load, then let it travel forward as the rod lowers.
   const hand = bodyPoint(s, 0.078 - 0.154*s.rodPitch, 0.710 + bob + 0.165*s.rodPitch, 0.191 + 0.045*s.lineLoad);
   const lift = s.rodPitch;
-  const baseTip = bodyPoint(s, 0.64 - 0.56 * lift, 1.28 + bob + 0.74 * lift, 0.99 - 0.42 * lift);
+  const baseTip = bodyPoint(s, 0.64 - 1.01 * lift, 1.28 + bob + 0.65 * lift, 0.99 - 0.74 * lift);
   // First pass to obtain real-time fighting fish & bobber kinematics
   const k = getFishingKinematics(s, baseTip);
 
@@ -362,9 +398,11 @@ export function anglerFrame(s: State) {
     baseTip[1] - 0.34 * tension,
     baseTip[2] + (pullTarget[2] - baseTip[2]) * 0.16 * tension,
   ];
+  const castAge = s.frame-s.since;
+  const flex = s.phase === 'cast' ? 0.22*Math.sin(castAge*0.53)*Math.exp(-castAge/5.7) : 0;
   const rodCtrl: V = [
     (hand[0] + tip[0]) * 0.5 + (baseTip[0] - tip[0]) * 0.32,
-    (hand[1] + tip[1]) * 0.5 + 0.26 * (0.4 + tension),
+    (hand[1] + tip[1]) * 0.5 + flex + 0.26 * (0.4 + tension),
     (hand[2] + tip[2]) * 0.5 + (baseTip[2] - tip[2]) * 0.32,
   ];
 

@@ -22,8 +22,8 @@ function Live({ width, height }: View) {
 function Scene({ s, demo = false, width = 1280, height = 720, renderFps }: View & { s: State; renderFps: number }) {
   const frame = useCurrentFrame();
   const soundAge = s.frame - s.soundAt;
-  const effectFrames: Record<string, number> = { cast: 13, plop: 16, strike: 19, land: 33 };
-  const effectGainDb: Record<string, number> = { cast: -8, plop: -6, strike: -6, land: -5 };
+  const effectFrames: Record<string, number> = { cast: 13, splash: 15, plop: 16, strike: 19, land: 33 };
+  const effectGainDb: Record<string, number> = { cast: -8, splash: -5, plop: -6, strike: -6, land: -5 };
   const length = effectFrames[s.sound] ?? 0;
 
   return (

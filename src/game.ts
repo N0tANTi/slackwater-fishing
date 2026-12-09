@@ -1,12 +1,10 @@
+import { swimStep } from './companion.ts';
 import { paddle, type OarMark } from './rowing.ts';
+import { FPS, clamp, smooth } from './math.ts';
+import { anglerFrame, attachedFloat, floatAtRod, CAST_TICKS, RELEASE_TICK } from './motion.ts';
 import shore from './shoreline.json' with { type: 'json' };
 
-export const FPS = 30;
-export const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
-export const smooth = (n: number) => {
-  const t = clamp(n, 0, 1);
-  return t * t * (3 - 2 * t);
-};
+export { FPS, clamp, smooth };
 export type Phase = 'row' | 'aim' | 'cast' | 'wait' | 'bite' | 'reel' | 'lift' | 'catch' | 'miss';
 export type Species = 'smelt' | 'yamame' | 'char';
 export const fishKinds: Species[] = ['smelt', 'yamame', 'char'];
@@ -29,6 +27,15 @@ export interface State {
   phase: Phase;
   since: number;
   castNo: number;
+  dogX: number;
+  dogZ: number;
+  dogYaw: number;
+  dogStroke: number;
+  dogListenYaw: number;
+  retractFrom: [number, number, number] | null;
+  launch: [number, number, number] | null;
+  castPower: number;
+  impactAt: number;
   castX: number;
   castZ: number;
   target: Species;
@@ -77,6 +84,8 @@ export const initial: State = {
   phase: 'row',
   since: 0,
   castNo: 0,
+  dogX: -1.32, dogZ: 1.83, dogYaw: -0.58, dogStroke: 0, dogListenYaw: 0,
+  retractFrom: null, launch: null, castPower: 0, impactAt: -1000,
   castX: 0,
   castZ: 0,
   target: 'smelt',
@@ -114,6 +123,10 @@ export const initial: State = {
 };
 type Input = { keys: string[]; pointer?: { down?: boolean }; buttons?: string[] };
 const change = (s: State, phase: Phase, sound = '') => {
+  if (phase === 'miss') {
+    const {rig,k} = anglerFrame(s);
+    s.retractFrom = floatAtRod(s,k,rig.rodTipWorld);
+  }
   s.phase = phase;
   s.since = s.frame;
   if (sound) {
@@ -183,6 +196,7 @@ export function step(old: State, input: Input, frame: number): State {
     s.vx = 0;
     s.vz = 0;
   }
+  swimStep(s, openWater);
   if (frame % 7 === 0)
     s.trails = [
       ...old.trails.filter((p) => frame - p[2] < 88),
@@ -203,18 +217,26 @@ export function step(old: State, input: Input, frame: number): State {
         const landing = castLocation(s, age);
         s.castX = landing.x;
         s.castZ = landing.z;
+        s.launch = null;
+        s.castPower = clamp(age / 36, 0, 1);
         s.castNo++;
         s.reel = 0;
         s.slack = 0;
         s.target = age < 21 ? 'smelt' : age < 32 ? 'yamame' : 'char';
         const fish = species[s.target];
         s.size = fish.min + ((s.castNo * 5 + Math.round(Math.abs(landing.z) * 3)) % fish.range);
-        s.wait = fish.wait + (s.castNo * 3) % 10;
+        // Keep the established bite window measured from the start of the cast.
+        s.wait = fish.wait + (s.castNo * 3) % 10 - (CAST_TICKS - 20);
         change(s, 'cast', 'cast');
       }
       break;
     case 'cast':
-      if (age >= 20) change(s, 'wait', 'plop');
+      if (age >= CAST_TICKS) {
+        s.impactAt = frame;
+        const direction = Math.atan2(s.dogZ-s.castZ,s.castX-s.dogX) - s.dogYaw;
+        s.dogListenYaw = s.dogYaw + Math.atan2(Math.sin(direction),Math.cos(direction));
+        change(s, 'wait', 'splash');
+      }
       break;
     case 'wait':
       if (pressed) {
@@ -289,10 +311,11 @@ export function step(old: State, input: Input, frame: number): State {
   s.holdBlend = clamp(old.holdBlend + (wantHold ? 0.083 : -0.081), 0, 1);
 
   let targetPitch = 0;
-  if (s.phase === 'aim') targetPitch = smooth(newAge / 30);
+  if (s.phase === 'aim') targetPitch = 0.23 + 0.77*smooth(newAge / 25);
+  if (s.phase === 'cast') targetPitch = -0.30 * Math.sin(Math.PI*smooth(newAge / 16));
   if (s.phase === 'reel') targetPitch = 0.29 + 0.50 * smooth(s.reel / 0.70) + 0.12 * Math.sin(s.reel * Math.PI * 2);
   if (s.phase === 'lift' || s.phase === 'catch') targetPitch = 0.85;
-  const pitchResponse = s.phase === 'cast' ? 0.36 : 0.24;
+  const pitchResponse = s.phase === 'cast' ? 0.12 + 0.24*smooth(newAge / 3) : 0.24;
   s.rodPitch = old.rodPitch + (targetPitch - old.rodPitch) * pitchResponse;
   const load = s.phase === 'reel' ? 0.68 + 0.27 * Math.sin(newAge * 0.49)
     : s.phase === 'bite' ? 0.25 * (1 - Math.cos(newAge * 0.65)) : 0;
@@ -323,6 +346,9 @@ export function step(old: State, input: Input, frame: number): State {
   s.camX = old.camX + s.camVX;
   s.camZ = old.camZ + s.camVZ;
 
+  if (s.phase === 'cast' && newAge === RELEASE_TICK) {
+    s.launch = attachedFloat(s, anglerFrame(s).rig.rodTipWorld);
+  }
   return s;
 }
 export const demoKeys: Record<number, string[]> = {
@@ -346,7 +372,7 @@ export function demoStep(s: State, _input: Input, frame: number): State {
 
 // The film samples the same fixed-tick replay as the game, including its discrete input and sound events.
 const replay: State[] = [];
-const continuous = ['x', 'z', 'vx', 'vz', 'heading', 'camZoom', 'camX', 'camZ',
+const continuous = ['dogX', 'dogZ', 'dogYaw', 'dogStroke', 'x', 'z', 'vx', 'vz', 'heading', 'camZoom', 'camX', 'camZ',
   'rowDirection', 'steerEffort', 'reelTurn', 'winding', 'rowBlend', 'rodBlend', 'rodPitch', 'lineLoad', 'holdBlend'] as const;
 
 export function sampleDemo(tick: number): State {

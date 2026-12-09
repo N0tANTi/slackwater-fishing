@@ -1,4 +1,5 @@
-import { anglerFrame, heldFish } from '../src/motion.ts';
+import { dogPose } from '../src/companion.ts';
+import { anglerFrame, attachedFloat, CAST_TICKS, RELEASE_TICK, getFishingKinematics, floatAtRod, heldFish } from '../src/motion.ts';
 import { paddle } from '../src/rowing.ts';
 import assert from 'node:assert/strict';
 import { castLocation, demoKeys, demoStep, initial, openWater, sampleDemo, species, step } from '../src/game.ts';
@@ -28,7 +29,22 @@ for (const [charge, kind] of [[12, 'smelt'], [24, 'yamame'], [36, 'char'], [43, 
   assert.equal(cast.target, kind);
   const point = castLocation(cast, charge);
   assert.deepEqual([cast.castX, cast.castZ], [point.x, point.z]);
-  const hook = charge + 20 + cast.wait + 3;
+  const flight = simulate(charge + CAST_TICKS + 20, script);
+  const release = flight[charge + RELEASE_TICK];
+  assert.deepEqual(release.launch, attachedFloat(release, anglerFrame(release).rig.rodTipWorld));
+  const floatAt = state => getFishingKinematics(state, anglerFrame(state).rig.rodTipWorld).floatPos;
+  const arc = flight.slice(charge+RELEASE_TICK,charge+CAST_TICKS+1).map(floatAt);
+  assert.ok(arc[1][1] > arc[0][1]);
+  assert.ok(arc.at(-2)[1] > arc.at(-1)[1] + 0.1);
+  assert.deepEqual([arc.at(-1)[0],arc.at(-1)[2]], [cast.castX,cast.castZ]);
+  const middle = flight[charge+RELEASE_TICK+5];
+  assert.deepEqual(getFishingKinematics(middle,[9,9,9]).floatPos, floatAt(middle));
+  const impact = flight[charge+CAST_TICKS];
+  assert.equal(impact.sound, 'splash');
+  assert.equal(impact.soundAt, impact.impactAt);
+  assert.ok(floatAt(flight[impact.frame+2])[1] < arc.at(-1)[1]);
+  assert.ok(floatAt(flight[impact.frame+7])[1] > arc.at(-1)[1]);
+  const hook = charge + CAST_TICKS + cast.wait + 3;
   if (charge === 43) script[44] = [];
   script[hook] = [' '];
   const caught = simulate(hook + 60, script).at(-1);
@@ -111,4 +127,24 @@ for (let tick=0; tick<737; tick+=0.5) {
 }
 assert.ok(demo[198].reelTurn-demo[186].reelTurn>3.5);
 assert.ok(demo[219].rodBlend<0.2);
+for (const s of demo) {
+  assert.ok(openWater(s.dogX,s.dogZ,0.30));
+  const {paws} = dogPose(s);
+  assert.equal(paws.length,4);
+  if (s.frame > 0) {
+    const prev=demo[s.frame-1];
+    assert.ok(Math.hypot(s.dogX-prev.dogX,s.dogZ-prev.dogZ) < 0.094);
+    assert.ok(Math.abs(s.dogYaw-prev.dogYaw) < 0.091);
+  }
+}
+for (const tick of [221,578]) {
+  const at = t => {
+    const s=sampleDemo(t), {rig,k}=anglerFrame(s);
+    return floatAtRod(s,k,rig.rodTipWorld);
+  };
+  assert.ok(gap(at(tick-0.5),at(tick))<0.02);
+}
+const listening = demo.find(s=>s.frame-s.impactAt===12);
+assert.ok(listening);
+assert.notDeepEqual(dogPose(listening).headRot, dogPose({...listening,impactAt:-1000}).headRot);
 console.log('Passed: winter fishing, replay, blade contact, grip alignment, arm reach, reeling and landing.');

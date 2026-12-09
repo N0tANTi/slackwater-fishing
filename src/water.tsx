@@ -9,14 +9,14 @@ import { getCamera, type V } from './motion';
 
 export function Water({
   s,
-  otter,
+  dog,
   bow,
   floatPos,
   fishTrail,
   splashOrigin,
 }: {
   s: State;
-  otter: [number, number, number];
+  dog: [number, number, number];
   bow: V;
   floatPos: V;
   fishTrail: V;
@@ -29,7 +29,8 @@ export function Water({
   const splashT =
     s.phase === 'lift' && age < 18
       ? clamp(age / 18, 0.01, 1)
-      : (s.phase === 'wait' || s.phase === 'reel') && age < 14
+      : s.phase === 'wait' && age < 29 ? clamp(age / 29, 0.006, 1)
+      : s.phase === 'reel' && age < 14
         ? clamp(age / 14, 0.01, 1)
         : 0;
   const sun = evening(s.frame);
@@ -72,11 +73,11 @@ export function Water({
           uniforms={{
             water_clock: [s.frame / FPS, sun, splashT, camera[0]],
             boat_pose: [s.x, s.z, s.heading, Math.min(1, Math.hypot(s.vx, s.vz) * 18)],
-            float_pose: [fx, fz, floating ? 1 : 0, biting],
+            float_pose: [fx, fz, floating ? (s.phase === 'wait' ? smooth(age/22) : 1) : 0, biting],
             ripple_a: bladeWake(0),
             ripple_b: bladeWake(1),
             ripple_c: rippleC,
-            otter_pose: [otter[0], otter[1], otter[2], camera[1]],
+            dog_pose: [dog[0], dog[1], dog[2], camera[1]],
             lantern_pose: [bow[0], bow[2], lanternOn, camera[2]],
           }}
         />
