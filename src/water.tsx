@@ -22,6 +22,12 @@ export function Water({
   fishTrail: V;
   splashOrigin: [number, number];
 }) {
+  const pawWake = (i: 0|1) => {
+    const contact = s.dogPawMarks[i];
+    if (!contact) return [0,0,0,0];
+    const age=(s.frame-contact[2])/FPS;
+    return [contact[0],contact[1],age,1-smooth(age/.86)];
+  };
   const camera = getCamera(s).pos;
   const floating = ['wait', 'bite', 'reel'].includes(s.phase);
   const biting = s.phase === 'bite' ? 1 : s.phase === 'reel' ? 0.85 : 0;
@@ -77,7 +83,7 @@ export function Water({
             ripple_a: bladeWake(0),
             ripple_b: bladeWake(1),
             ripple_c: rippleC,
-            dog_pose: [dog[0], dog[1], dog[2], camera[1]],
+            dog_surface: { pose: [dog[0],dog[1],dog[2],camera[1]], left: pawWake(0), right: pawWake(1) },
             lantern_pose: [bow[0], bow[2], lanternOn, camera[2]],
           }}
         />

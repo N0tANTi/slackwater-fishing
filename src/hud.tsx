@@ -1,4 +1,4 @@
-import { clamp, evening, fishKinds, smooth, species, type Species, type State } from './game';
+import { DEMO_TICKS, clamp, evening, fishKinds, smooth, species, type Species, type State } from './game';
 import { bodyPoint, getCamera, getFishingKinematics, projectToScreen } from './motion';
 
 const ink = '#213e4b';
@@ -118,8 +118,8 @@ export function Hud({ s, demo, width = 1280, height = 720 }: {
         </div>)}
         {!demo && <div style={{ color: muted, fontFamily: font, fontSize: px(12), marginTop: px(12) }}>J / Tab 收起</div>}
       </div>}
-      {demo && s.frame > 713 && <div style={{ position: 'absolute', top: 0, left: 0, width, height,
-        backgroundColor: '#172d39', opacity: smooth((s.frame - 713) / 24) }} />}
+      {demo && s.frame > DEMO_TICKS-25 && <div style={{ position: 'absolute', top: 0, left: 0, width, height,
+        backgroundColor: '#172d39', opacity: smooth((s.frame - (DEMO_TICKS-25)) / 24) }} />}
     </>
   );
 }

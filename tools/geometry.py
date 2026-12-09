@@ -195,7 +195,21 @@ class PaintedMesh:
         elif any(slot in TEXTURES for slot in used_slots):
             texture_faces(mesh, self.face_mats)
 
-        if name in ("smelt", "char", "yamame"):
+        if name.startswith("shoal-"):
+            # Quadrature poses give each swimmer its own continuous travelling wave.
+            # The head stays steady, and the caudal fin follows the bending trunk.
+            obj.shape_key_add(name="Rest")
+            for dx, axis in [(0, "Sine"), (math.pi/2, "Cosine")]:
+                for sign, side in [(1,"L"),(-1,"R")]:
+                    key = obj.shape_key_add(name=axis+side)
+                    for v in key.data:
+                        u = max(0,min(1,(0.21-v.co.x)/0.68))
+                        amp = 0.171*u**1.55
+                        # Fan the distal pectorals while the body rolls through a turn.
+                        if 0.015 < v.co.x < 0.080 and abs(v.co.y) > 0.095:
+                            v.co.z += sign * (0.025 if dx == 0 else 0.008)
+                        v.co.y += sign*amp*math.cos(dx-2.8*u)
+        elif name in ("smelt", "char", "yamame"):
             obj.shape_key_add(name="Rest")
             bend = obj.shape_key_add(name="Tail sweep")
             sweep_amp = 0.08 if name == "smelt" else 0.12

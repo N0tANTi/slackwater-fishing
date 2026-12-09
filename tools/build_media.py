@@ -30,3 +30,8 @@ lagoon()
 soundscape()
 build_angler()
 build_dog()
+
+# Lower-poly swimmers use a warmer char and parr-marked masu among the silver school.
+winter_fish("smelt", "96d8e4", "d4f7f6", "fff4d7", "74bbca", shoal=True)
+winter_fish("char", "e56735", "f19956", "f9dfae", "db6538", shoal=True)
+winter_fish("yamame", "829ad6", "e3a9a0", "ffead0", "d98b70", shoal=True)

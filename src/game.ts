@@ -1,4 +1,4 @@
-import { swimStep } from './companion.ts';
+import { swimStep, type PawMark } from './companion.ts';
 import { paddle, type OarMark } from './rowing.ts';
 import { FPS, clamp, smooth } from './math.ts';
 import { anglerFrame, attachedFloat, floatAtRod, CAST_TICKS, RELEASE_TICK } from './motion.ts';
@@ -32,6 +32,9 @@ export interface State {
   dogYaw: number;
   dogStroke: number;
   dogListenYaw: number;
+  dogGlance: number;
+  dogGlanceV: number;
+  dogPawMarks: [PawMark|null,PawMark|null];
   retractFrom: [number, number, number] | null;
   launch: [number, number, number] | null;
   castPower: number;
@@ -85,6 +88,7 @@ export const initial: State = {
   since: 0,
   castNo: 0,
   dogX: -1.32, dogZ: 1.83, dogYaw: -0.58, dogStroke: 0, dogListenYaw: 0,
+  dogGlance: 0, dogGlanceV: 0, dogPawMarks: [null,null],
   retractFrom: null, launch: null, castPower: 0, impactAt: -1000,
   castX: 0,
   castZ: 0,
@@ -196,7 +200,7 @@ export function step(old: State, input: Input, frame: number): State {
     s.vx = 0;
     s.vz = 0;
   }
-  swimStep(s, openWater);
+  swimStep(s, old, openWater);
   if (frame % 7 === 0)
     s.trails = [
       ...old.trails.filter((p) => frame - p[2] < 88),
@@ -351,6 +355,7 @@ export function step(old: State, input: Input, frame: number): State {
   }
   return s;
 }
+export const DEMO_TICKS = 1140;
 export const demoKeys: Record<number, string[]> = {
   0: [],
   8: ['ArrowUp'], 44: [],
@@ -359,7 +364,10 @@ export const demoKeys: Record<number, string[]> = {
   323: ['ArrowUp', 'ArrowLeft'], 332: ['ArrowUp'], 363: [],
   375: [' '], 413: [],
   525: [' '], 564: [],
-  688: ['j'], 690: [],
+  689: ['ArrowUp', 'ArrowRight'], 711: ['ArrowUp'], 731: [],
+  765: [' '], 792: [],
+  892: [' '], 928: [],
+  1052: ['j'], 1055: [],
 };
 export function demoStep(s: State, _input: Input, frame: number): State {
   let keys: string[] = [];
@@ -372,7 +380,7 @@ export function demoStep(s: State, _input: Input, frame: number): State {
 
 // The film samples the same fixed-tick replay as the game, including its discrete input and sound events.
 const replay: State[] = [];
-const continuous = ['dogX', 'dogZ', 'dogYaw', 'dogStroke', 'x', 'z', 'vx', 'vz', 'heading', 'camZoom', 'camX', 'camZ',
+const continuous = ['dogX', 'dogZ', 'dogYaw', 'dogStroke', 'dogGlance', 'x', 'z', 'vx', 'vz', 'heading', 'camZoom', 'camX', 'camZ',
   'rowDirection', 'steerEffort', 'reelTurn', 'winding', 'rowBlend', 'rodBlend', 'rodPitch', 'lineLoad', 'holdBlend'] as const;
 
 export function sampleDemo(tick: number): State {

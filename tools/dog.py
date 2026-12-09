@@ -38,7 +38,11 @@ def build_dog():
             ginger, dark, cream = rgb("b56a36"),rgb("945331"),rgb("f0dab1")
             first=len(body.points)
             body.face([rings[h][k] for h,k in face],"b56a36",mat="fur")
-            body.colors[-1] = tuple((ginger[c]*(1-saddle)+dark[c]*saddle)*(1-bib)+cream[c]*bib for c in range(4))
+            coat = [(ginger[c]*(1-saddle)+dark[c]*saddle)*(1-bib)+cream[c]*bib for c in range(3)]
+            height = sum(rings[h][k][1] for h,k in face)/4
+            soaked = max(0,min(1,(0.145-height)/0.080))
+            water = rgb("545b50")
+            body.colors[-1] = tuple(col*(1-0.68*soaked)+water[c]*0.68*soaked for c,col in enumerate(coat))+(1.0,)
             for idx,(h,k) in enumerate(face,first):
                 tangent=Vector(rings[h][(k+1)%count])-Vector(rings[h][(k-1)%count])
                 along=Vector(rings[min(len(rows)-1,h+1)][k])-Vector(rings[max(0,h-1)][k])

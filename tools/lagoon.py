@@ -393,23 +393,33 @@ def lagoon():
     m.save("lagoon")
 
 
-def winter_fish(name, back, flank, belly, fin):
+def winter_fish(name, back, flank, belly, fin, shoal=False):
     """A slender smelt, a pale-spotted char and a parr-marked landlocked masu."""
     m = PaintedMesh()
     slender = name == "smelt"
     height, width = (0.067, 0.044) if slender else (0.101, 0.073)
+    if shoal:
+        width *= 1.20
     def surface(u, a):
         radius = 0.11 + 0.89 * math.sin(math.pi * u) ** 0.77 * (0.68 + 0.52 * u)
         return (-0.34 + 0.69 * u, 0.012 * u + height * radius * math.cos(a),
                 width * radius * math.sin(a))
 
-    rings, sides = 64, 36
+    rings, sides = (32, 16) if shoal else (64, 36)
     for j in range(rings):
         u = (j + 0.5) / rings
         for i in range(sides):
             a = TAU * (i + 0.5) / sides
             vertical = math.cos(a)
             color = back if vertical > 0.43 else belly if vertical < -0.46 else flank
+            if shoal and vertical > 0.73:
+                # Dorsal markings remain visible from the high winter camera.
+                if name == "yamame" and abs((u*6.3)%1-0.5)<0.15 and u<0.81:
+                    color = "655b67"
+                elif name == "char" and abs((u*6.7+0.23*(i%3))%1-0.5)<0.16 and u<0.83:
+                    color = "ffbf79"
+                elif slender and 0.74 < vertical < 0.95:
+                    color = "bfdfdf"
             if slender and -0.12 < vertical < 0.19:
                 color = "e4f3ef"
             if name == "yamame" and u < 0.83 and vertical > -0.28:
@@ -454,4 +464,4 @@ def winter_fish(name, back, flank, belly, fin):
         sail([(-0.32,side*0.018,0),(-0.47,side*tail,0),(-0.438,side*0.034,0),(-0.385,0,0),(-0.32,0,0)])
     sail([(0.062,height*0.93,0),(-0.026,height*1.65,0),(-0.12,height*1.34,0),(-0.115,height*0.78,0)])
     sail([(-0.18,height*0.62,0),(-0.22,height*0.94,0),(-0.245,height*0.58,0)])
-    m.save(name)
+    m.save("shoal-"+name if shoal else name)

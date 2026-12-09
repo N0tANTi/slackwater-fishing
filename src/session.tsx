@@ -40,8 +40,8 @@ function Scene({ s, demo = false, width = 1280, height = 720, renderFps }: View 
       </Sequence>
       {/* Fishing cues follow the live phase transitions */}
       {s.sound && soundAge >= 0 && soundAge < length && (
-        <Sequence from={s.soundAt * renderFps / FPS} durationInFrames={length * renderFps / FPS} layout="none">
-          <Audio src={staticFile(s.sound + '.wav')} gainDb={effectGainDb[s.sound] ?? -6} />
+        <Sequence key={s.sound + s.soundAt} from={s.soundAt * renderFps / FPS} durationInFrames={length * renderFps / FPS} layout="none">
+          <Audio key={s.sound} src={staticFile(s.sound + '.wav')} gainDb={effectGainDb[s.sound] ?? -6} />
         </Sequence>
       )}
     </AbsoluteFill>

@@ -1,8 +1,9 @@
-import { dogPose } from '../src/companion.ts';
+import { shoalFrame } from '../src/shoal.ts';
+import { dogPose, pawPose } from '../src/companion.ts';
 import { anglerFrame, attachedFloat, CAST_TICKS, RELEASE_TICK, getFishingKinematics, floatAtRod, heldFish } from '../src/motion.ts';
 import { paddle } from '../src/rowing.ts';
 import assert from 'node:assert/strict';
-import { castLocation, demoKeys, demoStep, initial, openWater, sampleDemo, species, step } from '../src/game.ts';
+import { DEMO_TICKS, castLocation, demoKeys, demoStep, initial, openWater, sampleDemo, species, step } from '../src/game.ts';
 
 function simulate(stop, script) {
   let state = initial,
@@ -15,8 +16,8 @@ function simulate(stop, script) {
   }
   return history;
 }
-const demo = simulate(737, demoKeys);
-assert.deepEqual(demo.at(-1).caught, { smelt: 1, yamame: 0, char: 1 });
+const demo = simulate(DEMO_TICKS-1, demoKeys);
+assert.deepEqual(demo.at(-1).caught, { smelt: 1, yamame: 1, char: 1 });
 assert.equal(demo.at(-1).phase, 'row');
 assert.equal(demo.at(-1).journal, true);
 assert.deepEqual(demo.at(-1), demo.reduce((s, _, f) => demoStep(s, { keys: [] }, f), initial));
@@ -111,7 +112,7 @@ for (const heading of [-2.9,-0.55,0,1.57,2.57]) {
 }
 assert.ok(demo.some(s=>s.bladeMarks.every(Boolean)));
 let previous;
-for (let tick=0; tick<737; tick+=0.5) {
+for (let tick=0; tick<DEMO_TICKS-1; tick+=0.5) {
   const state = sampleDemo(tick), {rig,k} = anglerFrame(state);
   for (const [i,arm] of rig.arms.entries()) {
     assert.ok(Math.abs(gap(arm.shoulderWorld,arm.elbowWorld)-0.293)<1e-5);
@@ -137,13 +138,51 @@ for (const s of demo) {
     assert.ok(Math.abs(s.dogYaw-prev.dogYaw) < 0.091);
   }
 }
-for (const tick of [221,578]) {
+for (const tick of [221,578,937]) {
   const at = t => {
     const s=sampleDemo(t), {rig,k}=anglerFrame(s);
     return floatAtRod(s,k,rig.rodTipWorld);
   };
   assert.ok(gap(at(tick-0.5),at(tick))<0.02);
 }
+// Every paw ripple is attached to its actual descending water crossing, then stays in lake space.
+const entries = [0,0];
+let lastSide = null;
+for (let i=1;i<demo.length;i++) {
+  const prev=demo[i-1], now=demo[i];
+  for(const [index,side] of [-1,1].entries()) {
+    const mark=now.dogPawMarks[index];
+    if(!mark || mark===prev.dogPawMarks[index]) continue;
+    const before=pawPose(prev,side,true).toe, after=pawPose(now,side,true).toe;
+    assert.ok(before[1]>0 && after[1]<=0);
+    const weight=before[1]/(before[1]-after[1]);
+    assert.ok(Math.abs(mark[0]-(before[0]+weight*(after[0]-before[0])))<1e-7);
+    assert.ok(Math.abs(mark[1]-(before[2]+weight*(after[2]-before[2])))<1e-7);
+    assert.notEqual(side,lastSide);
+    lastSide=side;
+    entries[index]++;
+  }
+  assert.ok(Math.abs(now.dogGlance-prev.dogGlance)<0.17);
+}
+assert.ok(entries.every(n=>n>20));
+for(const state of demo.filter(s=>s.frame===s.impactAt)) {
+  assert.ok(Math.abs(demo[state.frame+3].dogGlance)<0.01);
+}
+assert.deepEqual(demo.filter((s,i)=>s.phase==='catch' && demo[i-1].phase!=='catch').map(s=>s.target),
+  ['smelt','char','yamame']);
+const previousFish=new Map();
+const visibleKinds=new Set();
+for(let tick=0;tick<DEMO_TICKS;tick+=3) {
+  for(const f of shoalFrame(demo[tick])) {
+    visibleKinds.add(f.kind);
+    assert.ok(openWater(f.at[0],f.at[2],.13));
+    assert.ok(f.at[1]<0 && f.morphs.every(w=>w>=0 && w<=1));
+    const prev=previousFish.get(f.id);
+    if(prev && prev.tick===tick-3) assert.ok(gap(f.at,prev.at)<.35);
+    previousFish.set(f.id,{at:f.at,tick});
+  }
+}
+assert.equal(visibleKinds.size,3);
 const listening = demo.find(s=>s.frame-s.impactAt===12);
 assert.ok(listening);
 assert.notDeepEqual(dogPose(listening).headRot, dogPose({...listening,impactAt:-1000}).headRot);

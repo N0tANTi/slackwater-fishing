@@ -6,7 +6,8 @@ import bevy_pbr::render::forward_io::VertexOutput;
 @group(constants::MATERIAL_BIND_GROUP) @binding(3) var<uniform> ripple_a: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4) var<uniform> ripple_b: vec4<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(5) var<uniform> ripple_c: vec4<f32>;
-@group(constants::MATERIAL_BIND_GROUP) @binding(6) var<uniform> dog_pose: vec4<f32>;
+struct DogSurface { pose: vec4<f32>, left: vec4<f32>, right: vec4<f32> }
+@group(constants::MATERIAL_BIND_GROUP) @binding(6) var<uniform> dog_surface: DogSurface;
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var<uniform> lantern_pose: vec4<f32>;
 
 /* WINTER_REFLECTION_TREES */
@@ -97,6 +98,17 @@ fn blade_ripple(p: vec2<f32>, mark: vec4<f32>, texture_noise: f32) -> f32 {
   return mark.w*mark.w * smoothstep(0.0,0.13,mark.z) * edge * smoothstep(0.17,0.70,texture_noise);
 }
 
+// Each little crescent stays at the place where a forepaw crossed the surface.
+fn paw_ripple(p: vec2<f32>, mark: vec4<f32>, side: f32) -> f32 {
+  let d = (p-mark.xy)*vec2<f32>(0.95,1.08);
+  let radius = 0.026+0.255*mark.z;
+  let r = length(d);
+  let arc = 0.55+0.45*sin(atan2(d.y,d.x)*2.0+side);
+  let crest = exp(-100.0*abs(r-radius));
+  let echo = smoothstep(0.18,0.31,mark.z)*exp(-115.0*abs(r-radius+0.052));
+  return (crest+0.27*echo)*arc*mark.w*smoothstep(0.0,0.080,mark.z);
+}
+
 // Wave trains of different length. Fade the steep short waves at their pixel footprint.
 fn slope(p: vec2<f32>, t: f32, dir: vec2<f32>, k: f32, speed: f32, steep: f32, pixel: f32) -> vec2<f32> {
   let keep = 1.0 - smoothstep(0.55, 1.5, k * pixel);
@@ -141,7 +153,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     + slope(q,t,vec2<f32>(0.71,-0.704),25.2,6.19,0.047,pixel);
   let grad = crossing * (0.32+gust) + long_slope + capillary * (0.51+0.73*gust);
   let n = normalize(vec3<f32>(-grad.x,1.0,-grad.y));
-  let eye = normalize(vec3<f32>(water_clock.w, dog_pose.w, lantern_pose.w) - in.world_position.xyz);
+  let eye = normalize(vec3<f32>(water_clock.w, dog_surface.pose.w, lantern_pose.w) - in.world_position.xyz);
   let sky_ray = reflect(-eye,n);
   let sun_direction = normalize(mix(vec3<f32>(0.16,0.68,-0.72),vec3<f32>(0.23,0.59,-0.78),gold));
   let half_vec = normalize(sun_direction+eye);
@@ -206,8 +218,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     * exp(-1.9 * fd) * step(0.5, bite_boost) * 0.85;
 
   // Shoulder bow wave and a broken V behind the paddling pup.
-  let od = p - dog_pose.xy;
-  let forward = vec2<f32>(cos(dog_pose.z),-sin(dog_pose.z));
+  let od = p - dog_surface.pose.xy;
+  let forward = vec2<f32>(cos(dog_surface.pose.z),-sin(dog_surface.pose.z));
   let along = dot(od,forward);
   let side = dot(od,vec2<f32>(-forward.y,forward.x));
   let shoulder = length(vec2<f32>((along-0.060)*0.63,side));
@@ -216,11 +228,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
   let arm = exp(-42.0*abs(abs(side)-(0.132+0.28*behind)));
   let dog_ring = arm*smoothstep(0.03,0.18,behind)*exp(-2.6*behind)*(0.54+0.46*cos(13.0*behind-t*5.8));
 
+  let paw_rings = paw_ripple(p,dog_surface.left,1.0)+paw_ripple(p,dog_surface.right,-1.0);
+  let wet_fur = 1.0-smoothstep(0.83,1.16,length(vec2<f32>((along+0.035)/0.36,side/0.165)));
   let trailing = 0.44*(blade_ripple(p,ripple_a,micro)+blade_ripple(p,ripple_b,micro)) + 0.40*passing_wake(p,ripple_c);
 
   let day_tint = mix(vec3<f32>(0.006, 0.103, 0.091), vec3<f32>(0.002, 0.039, 0.052), depth_t);
   let dusk_tint = mix(vec3<f32>(0.020, 0.105, 0.149), vec3<f32>(0.007, 0.039, 0.082), depth_t);
-  let base_tint = mix(day_tint, dusk_tint, gold) * (0.85 + 0.30 * swell);
+  let base_tint = mix(day_tint, dusk_tint, gold) * (0.85 + 0.30 * swell) * (1.0-0.14*wet_fur);
 
   let l_dist = length(p - lantern_pose.xy);
   let lantern_pool = exp(-l_dist * 2.15) * lantern_pose.z;
@@ -235,7 +249,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     + sky * (fresnel * 1.70 + 0.034 * (1.0 - n.y));
 
   col += mix(vec3<f32>(0.044,0.092,0.102),vec3<f32>(0.15,0.13,0.097),gold)*sky_ripple;
-  let line_amt = clamp(hull_rim * 0.17 + stern_arc * 0.18 + wake + rings + fight_ring + sp_ring + sp_outer + trailing + dog_rim * 0.37 + dog_ring * 0.7, 0.0, 1.0);
+  let line_amt = clamp(hull_rim * 0.17 + stern_arc * 0.18 + wake + rings + fight_ring + sp_ring + sp_outer + trailing + dog_rim * 0.37 + dog_ring * 0.38 + paw_rings * 0.82, 0.0, 1.0);
   let glint_amt = clamp(liquid_glint,0.0,1.0);
 
   let line_col = mix(vec3<f32>(0.96, 1.00, 0.98), vec3<f32>(1.12, 0.98, 0.82), clamp(gold * 0.52 + lantern_pool, 0.0, 1.0));
@@ -245,6 +259,6 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
   col += glint_col * (glint_amt*1.63 + 0.056*sky_ripple);
 
   let water_alpha = mix(0.31, 0.55, depth_t) + 0.042 * swell + 0.24 * wooded + 0.28*fresnel + lantern_pool * 0.16;
-  let alpha = clamp(water_alpha + line_amt * 0.62 + glint_amt * 0.66 + 0.05*sky_ripple, 0.16, 0.96);
+  let alpha = clamp(water_alpha + 0.25*wet_fur + line_amt * 0.62 + glint_amt * 0.66 + 0.05*sky_ripple, 0.16, 0.96);
   return vec4<f32>(col, alpha);
 }

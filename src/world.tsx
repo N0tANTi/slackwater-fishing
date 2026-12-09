@@ -16,6 +16,7 @@ import { AmbientLight, DirectionalLight, PointLight } from 'raea/light';
 import { Cylinder, Mesh3d, Torus } from 'raea/mesh';
 import { StandardMaterial } from 'raea/pbr';
 import { Quat, Transform } from 'raea/transform';
+import { shoalFrame } from './shoal';
 import { Water } from './water';
 import { dogPose } from './companion';
 import { rigRotation } from './rowing';
@@ -46,6 +47,7 @@ function Asset({
       rotation={rot}
       scale={size}
       animation={swimming ? 0 : undefined}
+      shadow={!id.startsWith('dog-')}
       allowOverlap={id === 'lagoon' || id === 'bed' || id.startsWith('oar-') || id === 'lifting-fish' || id === 'skiff' || id === 'landed-fish' || id.startsWith('angler-') || id.startsWith('dog-')}
     />
   );
@@ -162,36 +164,9 @@ function Ring({
 }
 
 function Shoal({ s }: { s: State }) {
-  const t = s.frame / FPS;
-  return (
-    <>
-      {Array.from({ length: 20 }, (_, i) => {
-        const group = Math.floor(i / 4),
-          member = i % 4;
-        const phase = t * (0.24 + 0.014 * group) + group * 1.91 + member * 0.20;
-        const baseX = Math.sin(group * 17.43 + 2.2) * 5.2,
-          baseZ = Math.sin(group * 8.19 + 0.2) * 3.8;
-        const cx = baseX + 15 * Math.round((s.x - baseX) / 15),
-          cz = baseZ + 13 * Math.round((s.z - baseZ) / 13);
-        const x = cx + Math.sin(phase) * (1.5 + group * 0.08) + member * 0.19;
-        const z = cz + Math.cos(phase) * 0.72 + Math.sin(phase * 2 + member) * 0.18 + member * 0.21;
-        const yaw =
-          Math.atan2(0.72 * Math.sin(phase), (1.5 + group * 0.08) * Math.cos(phase)) +
-          0.095 * wave(t * 7 + i * 3);
-        const file = group % 4 === 3 ? 'char' : group % 4 === 2 ? 'yamame' : 'smelt';
-        return (
-          <Asset
-            key={i}
-            id={'shoal-' + i}
-            file={file}
-            at={[x, -0.32 + 0.07 * wave(i + t * 2.1), z]}
-            rot={[0, yaw, 0]}
-            size={file === 'smelt' ? 0.25 + 0.035 * member : 0.43 + 0.055 * member}
-          />
-        );
-      })}
-    </>
-  );
+  return <>{shoalFrame(s).map(f => <Model key={f.id} name={'shoal-'+f.id}
+    src={staticFile('shoal-'+f.kind+'.glb')} position={f.at} rotation={f.rot}
+    scale={f.size} morphs={f.morphs} />)}</>;
 }
 
 export function World({ s }: { s: State }) {
